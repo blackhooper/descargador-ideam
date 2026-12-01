@@ -196,7 +196,7 @@
   }
 
   var SELECTORES = "[data-y2k-panel-btn],[data-y2k-consulta],[data-y2k-hoja-cerrar],[data-y2k-cam],[data-y2k-dibujar],[data-y2k-area]," +
-    "[data-y2k-subir],[data-y2k-editar],[data-y2k-borrar],[data-y2k-capa],[data-y2k-zoom],[data-y2k-menu],[data-y2k-2d],[data-y2k-ver],[data-y2k-pulsar]," +
+    "[data-y2k-subir],[data-y2k-buscar-rio],[data-y2k-editar],[data-y2k-borrar],[data-y2k-capa],[data-y2k-zoom],[data-y2k-menu],[data-y2k-2d],[data-y2k-ver],[data-y2k-pulsar]," +
     "[data-y2k-ficha-btn],[data-y2k-ficha-quitar]";
   function alClic(ev) {
     var t = ev.target && ev.target.closest ? ev.target : null;
@@ -223,6 +223,7 @@
     else if (b.hasAttribute("data-y2k-dibujar")) dibujarRectangulo();
     else if (b.hasAttribute("data-y2k-area")) usarAreaVisible(b);
     else if (b.hasAttribute("data-y2k-subir")) pulsarOculto("y2k_subir");
+    else if (b.hasAttribute("data-y2k-buscar-rio")) pulsarOculto("y2k_buscar_rio");
     else if (b.hasAttribute("data-y2k-editar")) editarArea();
     else if (b.hasAttribute("data-y2k-borrar")) borrarArea();
     else if (b.hasAttribute("data-y2k-capa")) ponerCapa(b.getAttribute("data-y2k-capa"));

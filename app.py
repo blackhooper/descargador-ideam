@@ -6,10 +6,11 @@ import time
 from datetime import date
 
 import pandas as pd
+from html import escape
 import streamlit as st
 from streamlit_folium import st_folium
 
-from modules import (escaner, estilo, geo_input, geo_utils, map_view, ideam_catalog, ideam_parameters,
+from modules import (buscador_rios, escaner, estilo, geo_input, geo_utils, map_view, ideam_catalog, ideam_parameters,
                      ideam_downloader, idioma, logica, mapa_huecos, tabla_consolidada, panel_estadisticas, terreno, acceso, herramientas, guion,
                      trabajo)
 from modules.calidad import CLASES_CALIDAD, filtrar_descargables, clasificar_calidad
@@ -30,7 +31,7 @@ ss = st.session_state
 _q = st.query_params
 for clave, valor in {"paso": "parametros", "vista": "2D", "cuenca": None, "version_mapa": 0, "version_subida": 0,
                      "estacion_sel": None, "_prev_sel": {}, "consulta": None, "descarga": None, "trabajo": None,
-                     "excluidas": set(), "version_lista": 0, "subida_abierta": False,
+                     "excluidas": set(), "version_lista": 0, "subida_abierta": False, "rio_abierto": False, "version_rio": 0,
                      "saltos": 0, "vista_dev": "descargador",
                      "tema": _q.get("tema") if _q.get("tema") in estilo.TEMAS else "sistema",
                      "contraste": _q.get("contraste") if _q.get("contraste") in estilo.CONTRASTES else "sistema",
@@ -406,6 +407,14 @@ def _cerrar_subida():
     ss.subida_abierta = False
 
 
+def _abrir_rio():
+    ss.rio_abierto = True
+
+
+def _cerrar_rio():
+    ss.rio_abierto = False
+
+
 def _recargar_3d():
     """«Seguir intentando» tras un fallo del 3D: visor nuevo en el mismo modo (la camara la repone el navegador)."""
     ss.version_3d = ss.get("version_3d", 0) + 1
@@ -678,6 +687,57 @@ def dialogo_subida():
         ss.estacion_sel = None
         ss.excluidas = set()
         ss.subida_abierta = False
+        st.rerun()
+
+
+@st.cache_data(ttl=3600, show_spinner=False)
+def _buscar_rios(texto):
+    """Busqueda por nombre en la hidrografia del IDEAM (una hora en memoria: repetir la busqueda no vuelve a pedirla)."""
+    return buscador_rios.buscar(texto)
+
+
+@st.dialog(tr("Buscar un río, laguna o embalse"), width="medium", on_dismiss=_cerrar_rio)
+def dialogo_rio():
+    st.html('<p class="y2k-hint">' + tr("Escribe el nombre y pulsa Enter. Ej.: Teusacá, Bogotá, Tota") + '</p>')
+    texto = st.text_input(tr("Nombre del río, laguna, ciénaga o embalse"), key=f"rio_texto_{ss.version_rio}",
+                          label_visibility="collapsed", icon=":material/search:")
+    if not texto.strip():
+        return
+    try:
+        candidatos, truncado = _buscar_rios(texto)
+    except buscador_rios.ErrorBusqueda as e:
+        st.error(str(e))
+        return
+    if not candidatos:
+        st.info(tr("No hay ningún río, laguna, ciénaga ni embalse con ese nombre. Prueba con menos letras o sin «río» "
+                   "ni «quebrada»."))
+        return
+    if truncado:
+        st.warning(tr("Hay muchas coincidencias: se muestran las {n} primeras. Escribe más del nombre para afinar.",
+                      n=len(candidatos)))
+    # varios con el mismo nombre (Rio Negro, Quebrada La Honda…): la lista dice cual es cual y el mapa lo confirma
+    elegido = candidatos[0]
+    if len(candidatos) > 1:
+        elegido = st.selectbox(tr("Hay {n} coincidencias: elige la que buscas", n=len(candidatos)), candidatos,
+                               format_func=buscador_rios.etiqueta, key=f"rio_sel_{ss.version_rio}_{hash(texto.strip().lower())}")
+    else:
+        st.html(f'<p class="y2k-hint"><b>{escape(buscador_rios.etiqueta(elegido))}</b></p>')
+    st_folium(map_view.mapa_previa(elegido["geom"]), key=f"rio_mapa_{ss.version_rio}_{id(elegido['geom'])}", height=260,
+              use_container_width=True, returned_objects=[])
+    st.html('<p class="y2k-hint">' + (tr("Un río es una línea: el área será una franja de 100 m a cada lado. El buffer "
+                                          "del panel suma las estaciones cercanas.") if elegido["es_linea"] else "")
+            + (" " if elegido["es_linea"] else "")
+            + tr("Hidrografía 1:100.000 del IGAC, publicada por el IDEAM. Solo una parte de los tramos tiene nombre.")
+            + " " + tr("Mapa: Esri, Maxar, Earthstar Geographics, HERE, Garmin y OpenStreetMap.") + '</p>')
+    if st.button(tr("Usar este río como área") if elegido["es_linea"] else tr("Usar esta zona como área"), type="primary",
+                 width="stretch", key="usar_rio", icon=":material/check:"):
+        ss.cuenca = buscador_rios.como_area(elegido)
+        _quitar_filtro_mapa()   # un area reemplaza a las estaciones elegidas por ubicacion
+        ss.version_mapa += 1
+        ss.version_rio += 1
+        ss.estacion_sel = None
+        ss.excluidas = set()
+        ss.rio_abierto = False
         st.rerun()
 
 
@@ -1065,6 +1125,7 @@ def pantalla_mapa():
         st.button("Quitar selección", key="quitar_sel", on_click=panel_estadisticas.quitar_seleccion)   # la ✕ de la ficha
         st.button("Quitar filtro", key="y2k_quitar_ubicacion", on_click=_quitar_filtro_mapa)
         st.button("Subir un archivo", key="y2k_subir", on_click=_abrir_subida)
+        st.button("Buscar un río", key="y2k_buscar_rio", on_click=_abrir_rio)
         st.button("Cambiar la variable", key="chip_param", on_click=_volver_parametros)
         for i, t in enumerate(TEXTURAS):   # menu de capas del 3D
             st.button(tr(t), key=f"y2k_tex_{i}", on_click=_poner, args=("textura", t))
@@ -1081,6 +1142,11 @@ def pantalla_mapa():
             dialogo_subida()
         else:
             ss.subida_abierta = False
+    if ss.rio_abierto:
+        if vista == "2D":
+            dialogo_rio()
+        else:
+            ss.rio_abierto = False
 
 
 # ===========================================================================

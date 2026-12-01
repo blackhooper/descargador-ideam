@@ -15,7 +15,7 @@ import time
 import openpyxl
 from PIL import Image
 
-from modules import dhime_enriquecimiento, ideam_downloader, terreno
+from modules import buscador_rios, dhime_enriquecimiento, ideam_downloader, terreno
 
 ESPERA_BLOQUE = float(os.environ.get("SIMULADO_ESPERA", "0.3"))
 ESPERA_API = float(os.environ.get("SIMULADO_API", "0.2"))
@@ -137,6 +137,14 @@ def _tablas(*_a, **_k):
     return {"creado": time.time(), "programas": programas, "subredes": subredes, "homologacion": homologacion}
 
 
+def _hidrografia(capa, where):
+    """Un solo rio con nombre (el Teusaca, cerca de Bogota) en la capa de drenajes; el resto de capas, vacias."""
+    if capa != 0 or "T__S_C_" not in where:
+        return [], False
+    linea = {"type": "LineString", "coordinates": [[-73.98, 4.80], [-73.96, 4.85], [-73.94, 4.90]]}
+    return [{"properties": {"nombre_geografico": "Río Teusacá"}, "geometry": linea}], False
+
+
 def instalar():
     """Cambia las salidas a internet por las simuladas (una sola vez por servidor)."""
     if getattr(ideam_downloader, "_simulado", False):
@@ -148,4 +156,5 @@ def instalar():
     ideam_downloader.descargar_excel_ideam = descargar_excel
     ideam_downloader.registrar_descargas_ideam = lambda *a, **k: None
     terreno._tile = _tesela
+    buscador_rios._consultar = _hidrografia
     dhime_enriquecimiento.cargar_tablas = _tablas

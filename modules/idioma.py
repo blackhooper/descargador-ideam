@@ -260,6 +260,31 @@ EN = {
     "Usar el área visible": "Use the visible area",
     "Primero acércate a tu zona": "Zoom in to your area first",
     "Subir un archivo": "Upload a file",
+    "Buscar un río": "Search for a river",
+    "Mapa: Esri, Maxar, Earthstar Geographics, HERE, Garmin y OpenStreetMap.": "Map: Esri, Maxar, Earthstar Geographics, HERE, Garmin and OpenStreetMap.",
+    "Por su nombre: ríos, lagunas, ciénagas y embalses": "By name: rivers, lakes, marshes and reservoirs",
+    "Buscar un río, laguna o embalse": "Search for a river, lake or reservoir",
+    "Nombre del río, laguna, ciénaga o embalse": "Name of the river, lake, marsh or reservoir",
+    "Escribe el nombre y pulsa Enter. Ej.: Teusacá, Bogotá, Tota": "Type the name and press Enter. E.g. Teusacá, Bogotá, Tota",
+    "Escribe al menos {n} letras del nombre.": "Type at least {n} letters of the name.",
+    "No se pudo consultar la hidrografía del IDEAM. Revisa la conexión e inténtalo de nuevo.":
+        "The IDEAM hydrography service could not be reached. Check your connection and try again.",
+    "No hay ningún río, laguna, ciénaga ni embalse con ese nombre. Prueba con menos letras o sin «río» ni «quebrada».":
+        "No river, lake, marsh or reservoir has that name. Try fewer letters, or without “río” or “quebrada”.",
+    "Hay muchas coincidencias: se muestran las {n} primeras. Escribe más del nombre para afinar.":
+        "There are many matches: the first {n} are shown. Type more of the name to narrow it down.",
+    "Hay {n} coincidencias: elige la que buscas": "There are {n} matches: pick the one you want",
+    "Río o quebrada": "River or stream",
+    "Ciénaga": "Marsh",
+    "Embalse": "Reservoir",
+    "Laguna": "Lake",
+    "O": "W",
+    "Usar este río como área": "Use this as the study area",
+    "Usar esta zona como área": "Use this as the study area",
+    "Un río es una línea: el área será una franja de 100 m a cada lado. El buffer del panel suma las estaciones cercanas.":
+        "A river is a line: the area will be a strip 100 m on each side. The panel buffer adds nearby stations.",
+    "Hidrografía 1:100.000 del IGAC, publicada por el IDEAM. Solo una parte de los tramos tiene nombre.":
+        "IGAC 1:100,000 hydrography, published by IDEAM. Only some of the reaches have a name.",
     "SHP, GeoJSON, KML, KMZ o GPKG": "SHP, GeoJSON, KML, KMZ or GPKG",
     "Arrastra los vértices y pulsa «Guardar»": "Drag the vertices and click “Save”",
     "Mapa base": "Basemap",

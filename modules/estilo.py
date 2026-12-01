@@ -301,6 +301,7 @@ ICONOS = {
     "lapiz": _svg('<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/>'),
     "area": _svg('<path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3"/>'
                  '<circle cx="12" cy="12" r="2.5"/>'),
+    "buscar": _svg('<circle cx="11" cy="11" r="6.5"/><path d="m20 20-4.2-4.2"/>'),
     "archivo": _svg('<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="M12 17v-6M9.5 13.5 12 11l2.5 2.5"/>'),
     "ajustar": _svg('<rect x="5" y="5" width="14" height="14" rx="1"/><circle cx="5" cy="5" r="2" fill="currentColor"/>'
                     '<circle cx="19" cy="19" r="2" fill="currentColor"/><circle cx="19" cy="5" r="2" fill="currentColor"/>'),
@@ -475,7 +476,7 @@ _UI = _recurso("ui.js")
 def instalar_ui():
     """Inyecta el guion de la interfaz en la pagina principal (sobrevive a las recargas de Streamlit)."""
     # la version lleva el idioma: al cambiarlo, el guion se instala de nuevo con sus textos
-    codigo = (idioma.traducir_js(_UI).replace("__V__", "39-" + idioma.actual())
+    codigo = (idioma.traducir_js(_UI).replace("__V__", "40-" + idioma.actual())
               .replace("__ICONO_ALERTA__", json.dumps(ICONOS["alerta"]))
               .replace("__MOVIL__", json.dumps(MOVIL)).replace("__VIDRIO__", json.dumps(VIDRIO)))
     cuerpo = ("(function(){var w=window.parent;var s=w.document.createElement('script');"
@@ -644,6 +645,8 @@ def herramientas_2d(hay_cuenca):
        f'<small>{tr("Haz clic y arrastra sobre el mapa")}</small></span></button>'
        f'<button type="button" role="menuitem" data-y2k-area aria-disabled="true">{ICONOS["area"]}<span>'
        f'{tr("Usar el área visible")}<small>{tr("Primero acércate a tu zona")}</small></span></button>'
+       f'<button type="button" role="menuitem" data-y2k-buscar-rio>{ICONOS["buscar"]}<span>{tr("Buscar un río")}'
+       f'<small>{tr("Por su nombre: ríos, lagunas, ciénagas y embalses")}</small></span></button>'
        f'<button type="button" role="menuitem" data-y2k-subir>{ICONOS["archivo"]}<span>{tr("Subir un archivo")}'
        f'<small>{tr("SHP, GeoJSON, KML, KMZ o GPKG")}</small></span></button>'
        f'{extra}</div></div>'

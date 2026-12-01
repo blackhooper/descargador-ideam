@@ -373,6 +373,14 @@ dl.glosario dd{margin:0;color:var(--ink-2)}
           <p>Si el shapefile no trae <code>.prj</code> y sus coordenadas están en metros, la app te avisa en lugar de ubicar el área en un lugar equivocado. Si el archivo solo tiene puntos o líneas, también lo rechaza: necesita el contorno cerrado del área. Un área subida también se puede ajustar después.</p>
         </div>
 
+        <h3>Opción D: buscar un río por su nombre</h3>
+        <ol>
+          <li>Pulsa <span class="ui">Buscar un río</span> en el menú del lápiz y escribe el nombre, con o sin tildes: <em>Teusacá</em>, <em>Bogotá</em>, <em>Tota</em>. Sirve para ríos, quebradas, lagunas, ciénagas y embalses.</li>
+          <li>Si hay varios con el mismo nombre (hay decenas de <em>Caño Negro</em>), elige uno de la lista: cada opción dice el tipo, el largo o el área y sus coordenadas, y el mapa pequeño muestra cuál es.</li>
+          <li>Pulsa <span class="ui primario">Usar este río como área</span>. El mapa se acerca a él.</li>
+        </ol>
+        <p>Un río es una línea, así que el área es una franja de 100 m a cada lado, y el buffer suma las estaciones cercanas. Los nombres salen de la hidrografía 1:100.000 del IGAC que publica el IDEAM; solo una parte de los tramos tiene nombre, así que un río pequeño puede no aparecer.</p>
+
         <h3>El buffer</h3>
         <p>Las estaciones cercanas al límite del área suelen ser útiles para la interpolación y el relleno de datos, aunque estén por fuera. Para incluirlas se usa el <strong>buffer</strong>: una franja alrededor del contorno, dibujada en naranja punteado. En el panel es una píldora pequeña, <span class="ui">Buffer · 2 km</span>; al pulsarla se abre su ajuste:</p>
         <ul>

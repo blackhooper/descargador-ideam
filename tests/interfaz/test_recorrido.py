@@ -115,3 +115,19 @@ def test_ficha_de_la_estacion_y_escala_del_mapa(pagina):
     # la ✕ de la pildora quita la seleccion (su boton va oculto)
     pagina.locator("[data-y2k-ficha-quitar]").click()
     pagina.wait_for_selector("[data-y2k-ficha-btn]", state="detached", timeout=20000)
+
+
+def test_buscar_un_rio_por_nombre_lo_deja_como_area(pagina):
+    pagina.click(".st-key-ir_mapa button")
+    pagina.wait_for_selector('[data-y2k-menu="dibujo"]:visible', timeout=30000)
+    pagina.locator('[data-y2k-menu="dibujo"]:visible').click()
+    pagina.locator("[data-y2k-buscar-rio]:visible").first.click()
+    dialogo = pagina.locator('[data-testid="stDialog"]')
+    caja = dialogo.get_by_role("textbox")
+    caja.fill("teusaca")           # sin tilde: igual lo encuentra
+    caja.press("Enter")
+    dialogo.get_by_text("Río Teusacá").first.wait_for(timeout=30000)
+    assert "km" in dialogo.inner_text()
+    dialogo.locator(".st-key-usar_rio button").click()
+    pagina.wait_for_selector('[data-testid="stDialog"]', state="detached", timeout=20000)
+    pagina.wait_for_selector(".st-key-preparar button:visible:not([disabled])", timeout=60000)   # ya hay area

@@ -108,6 +108,20 @@ def mapa_base(cuenca_gdf=None, tema="claro"):
     return m
 
 
+def mapa_previa(geom):
+    """Mapa pequeno (satelite) con la geometria de un rio, laguna o embalse, para confirmar cual es en el buscador."""
+    minx, miny, maxx, maxy = geom.bounds
+    m = folium.Map(tiles=None, zoom_control=True, scrollWheelZoom=False, attributionControl=False)   # los creditos van en el texto del dialogo
+    esri = "https://server.arcgisonline.com/ArcGIS/rest/services/{}/MapServer/tile/{{z}}/{{y}}/{{x}}"
+    folium.TileLayer(tiles=esri.format("World_Imagery"), attr=ATRIB_ESRI_SATELITE).add_to(m)
+    folium.TileLayer(tiles=esri.format("Reference/World_Boundaries_and_Places"), attr=ATRIB_ESRI_NOMBRES,
+                     max_native_zoom=19).add_to(m)
+    folium.GeoJson(geom.__geo_interface__, style_function=lambda _: {"color": "#2f9bff", "weight": 4, "fillOpacity": .35},
+                   interactive=False).add_to(m)
+    m.fit_bounds([[miny, minx], [maxy, maxx]], padding=(20, 20), max_zoom=15)
+    return m
+
+
 def cuenca_desde_dibujos(dibujos):
     """GeoDataFrame con los poligonos dibujados en el mapa (None si no hay)."""
     geoms = []

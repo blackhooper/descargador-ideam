@@ -10,7 +10,7 @@ El código está separado para que se pueda cambiar **cómo se ve** sin tocar **
 
 | Capa | Qué decide | Dónde está |
 |---|---|---|
-| **Datos y lógica** | Consultas al IDEAM, catálogo, cobertura, buffer, relieve, ZIP. No sabe nada de la interfaz. | `modules/ideam_downloader.py`, `ideam_parameters.py`, `ideam_catalog.py`, `calidad.py`, `geo_input.py`, `geo_utils.py`, la parte de cálculo de `terreno.py` |
+| **Datos y lógica** | Consultas al IDEAM, catálogo, cobertura, buffer, relieve, ZIP. No sabe nada de la interfaz. | `modules/ideam_downloader.py`, `ideam_parameters.py`, `ideam_catalog.py`, `calidad.py`, `geo_input.py`, `buscador_rios.py`, `geo_utils.py`, la parte de cálculo de `terreno.py` |
 | **Estructura de la interfaz** | Qué pantallas hay, qué contiene cada zona, en qué orden, con qué textos y qué pasa al pulsar cada cosa. | `app.py`, `modules/panel_estadisticas.py`, `modules/map_view.py`, `terreno.construir_deck`, y las funciones de piezas de `modules/estilo.py` (las que dibujan HTML: `cabecera_inicio`, `seccion`, `kpis`, `herramientas_2d`, `recibo`…) |
 | **Estética** | Colores, materiales, tipografía, medidas, radios, sombras, animaciones, iconos, temas y modo Lite. | `modules/estilo.py` (tokens, bloques CSS e iconos) y `.streamlit/config.toml` (colores de los widgets de Streamlit) |
 
@@ -38,6 +38,7 @@ La estructura y la estética se conectan solo por **nombres**: las claves de los
 | `modules/tabla_consolidada.py` | Lógica | Tabla consolidada (fechas en filas, estaciones en columnas) con la estimación de tamaño que decide el formato |
 | `modules/calidad.py` | Lógica | Clases de cobertura (alta ≥ 70 %, media ≥ 50 %, baja ≥ 25 %, crítica) y sus colores |
 | `modules/geo_input.py`, `geo_utils.py` | Lógica | Lectura de archivos, buffer y filtro espacial |
+| `modules/buscador_rios.py` | Lógica | Busca ríos, lagunas, ciénagas y embalses por nombre en la hidrografía del IDEAM y los vuelve un área |
 | `modules/herramientas.py` | Estructura | Herramientas del modo desarrollador (Aforos y perfiles, Estudio hidrológico) |
 | `estudio/` | Lógica + estructura | Estudio hidrológico: cuenca y red de drenaje con la fuente de cada cálculo. Su CSS solo aplica con la herramienta abierta y su mapa usa los controles de Leaflet tal cual (`ui.js` lo excluye de `marco2d`). Ver `estudio/README.md` |
 | `static/intro_satelital/` | Estructura | Intro satelital (del mapa 2D al 3D): escena Three.js, reproductor, mosaico de satélite |
@@ -212,6 +213,8 @@ Los estados sin datos (sin área, zona sin estaciones, IDEAM caído, periodo dem
 Las **estaciones sin serie** (sin datos de esa variable) no se dibujan salvo que esté activo `ver_sin_serie` («Mostrar las N sin serie», dentro del filtro de la lista): eran la mayoría de los puntos y tapaban las que sí se pueden descargar. El panel mide 440 px (`--y2k-panel-w`; 350 px en pantallas medianas) y lleva arriba los pasos (`estilo.pasos(2)`), con nombre solo en el actual.
 
 **Subir un archivo** abre un diálogo (`dialogo_subida`, `st.dialog`) con el cargador `subida_<n>` y el botón `usar_subida`. Lo abre el botón oculto `y2k_subir`, que pulsa «Subir un archivo» del menú Dibujo.
+
+**Buscar un río** abre otro diálogo (`dialogo_rio`) que pulsa el botón oculto `y2k_buscar_rio` desde «Buscar un río» del menú Dibujo. La búsqueda (`modules/buscador_rios.py`) consulta, sin clave y sin descargar nada, la hidrografía 1:100.000 del IGAC que publica el IDEAM (`dhime.ideam.gov.co/server/rest/services/Cartografia_Basica/Hidrografia/MapServer`, capas 0 y 1 drenajes, 2 ciénagas, 3 embalses y 4 lagunas; campo `nombre_geografico`). El servicio distingue tildes, así que la consulta cambia cada vocal por `_` y la comparación fina se hace aquí sobre el texto sin tildes ni mayúsculas. Los tramos con el mismo nombre se agrupan en candidatos por cercanía (≈300 m), porque hay homónimos (hay decenas de «Caño Negro»): la lista dice el tipo, el largo o área y las coordenadas, y un mapa pequeño confirma cuál es. «Usar este río como área» (`usar_rio`) guarda en `ss.cuenca` la geometría; un río es una línea, así que lleva una franja de 100 m a cada lado, y el buffer del panel suma las estaciones cercanas. Solo ~16 % de los tramos de drenaje tienen nombre (los ríos grandes y medianos sí, y también lagunas, ciénagas y embalses). **Pendiente:** confirmar la licencia de uso de esta capa antes de ofrecer la herramienta como servicio; mientras tanto se cita la fuente en el diálogo. Como respaldo futuro está OpenStreetMap (Nominatim), que parte los ríos en tramos.
 
 **Capas (z-index):** el mapa (`y2k_escenario`) está en 0 y sus piezas (`.y2k-sobre`) en 25 dentro de él; el velo de Parámetros y Exportación en 30; la capa invisible que cierra la consulta del celular al tocar el mapa (`.y2k-cierre-hoja`) en 39; las tarjetas y el panel en 40; la ficha en 42; las píldoras en 45; las herramientas y el botón «Consulta» del escritorio en 50; Ajustes en 55; la intro satelital en 60; los avisos de fallo en 70.
 

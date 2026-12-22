@@ -27,11 +27,13 @@ La estructura y la estética se conectan solo por **nombres**: las claves de los
 | `modules/estilo.py` | Estética (+ piezas) | Tokens de tema, materiales de vidrio, CSS de toda la app, iconos, menú de Ajustes, piezas HTML (tarjeta de Parámetros, secciones y cifras del panel, cápsula de herramientas, leyendas, avance, recibo) y el guion de la interfaz del navegador |
 | `modules/recursos/` | Estética | Hojas de estilo (`base.css` y una por tamaño o modo) y guiones del navegador (`ui.js`, `sincronizar_tema.html`) que `estilo.py` lee al arrancar |
 | `modules/panel_estadisticas.py` | Estructura | Tablero de calidad del panel (cifras, altitud dudosa, lista con casillas) y ficha de la estación seleccionada |
-| `modules/map_view.py` | Estructura | Mapa 2D (Leaflet vía `streamlit-folium`): capas base, herramienta de dibujo (oculta: la maneja la cápsula de herramientas), pines (también los excluidos) y fichas emergentes |
+| `modules/map_view.py` | Estructura | Mapa 2D (Leaflet vía `streamlit-folium`): capas base, herramienta de dibujo (oculta: la maneja la cápsula de herramientas), pines (también los excluidos), fichas emergentes y las coordenadas (`CoordenadasDelMapa`: lectura del cursor y cuadro con «Copiar» al hacer clic; corre en el navegador) |
 | `modules/terreno.py` | Lógica + estructura | Vista 3D: relieve, textura por altura, pines, cámara, secuencia de entrada y guiones de la intro satelital |
 | `modules/escaner.py`, `modules/scan_overlay.js` | Estructura | Escáner del mapa 2D: animación mientras se calculan las estaciones y aparición de los pines en orden |
 | `modules/ideam_downloader.py` | Lógica | Token, consultas por bloques de años (`bloques_de`), tabla de la serie especial (`obtener_series_calculo`), fusión de los Excel, cupos y turnos, `CITACION.txt` |
-| `modules/ideam_parameters.py` | Lógica | Catálogo de la serie estándar y la especial como en el portal (`obtener_catalogo_parametros`, `variables_de`, `parametros_de`, `frecuencias_especiales`), límites de años por frecuencia y de la multianual (`periodo_excedido`), filtro por ubicación (`departamentos_de`, `municipios_de`, `estaciones_de`, `filtro_ubicacion`), cantidad probable |
+| `modules/ideam_parameters.py` | Lógica | Catálogo de la serie estándar y la especial como en el portal (`obtener_catalogo_parametros`, `variables_de`, `parametros_de`, `frecuencias_especiales`, `tiene_listado_abreviado`: el «Listado abreviado» son los parámetros con `Habilitar`), límites de años por frecuencia y de la multianual (`periodo_excedido`), filtro por ubicación (`departamentos_de`, `municipios_de`, `estaciones_de`, `filtro_ubicacion`), cantidad probable |
+| `modules/buscador_lugares.py` | Lógica | «Buscar un lugar» del panel del mapa: de un nombre a un punto, con Nominatim (OpenStreetMap) limitado a Colombia; sin autocompletar, un User-Agent propio y caché de una hora. En las pruebas de interfaz lo reemplaza `ideam_simulado.buscar_lugar` |
+| `modules/historia_estacion.py` | Lógica | «Ver historia de la estación» de la ficha: bitácora de cambios, instalación y suspensión, observadores (solo fechas) y visitas de DHIME (cuatro servicios, validados con 7 estaciones; la bitácora solo cubre desde 2018-2020). `procesar_*` son puras y se prueban con respuestas reales guardadas en `tests/datos/historia_estacion/` |
 | `modules/ideam_catalog.py` | Lógica | Catálogo de estaciones (caché en `data/ideam_catalogo_completo.geojson`), una fila por estación: si el IDEAM repite un `idestacion`, queda la de modificación más reciente (`_quitar_duplicados`) |
 | `modules/guion.py` | Estructura | `inyectar(html)`: el único punto por donde entran los guiones de la página (iframe de altura 0). Con la variable de entorno `Y2K_IFRAME=1` usa `st.iframe` en lugar de `components.html`, para probar la migración |
 | `modules/mapa_huecos.py` | Lógica | Mapa de huecos por año o por mes (PNG y CSV) a partir de los datos contados al descargar |
@@ -42,7 +44,7 @@ La estructura y la estética se conectan solo por **nombres**: las claves de los
 | `modules/herramientas.py` | Estructura | Herramientas del modo desarrollador (Aforos y perfiles, Estudio hidrológico) |
 | `estudio/` | Lógica + estructura | Estudio hidrológico: cuenca y red de drenaje con la fuente de cada cálculo. Su CSS solo aplica con la herramienta abierta y su mapa usa los controles de Leaflet tal cual (`ui.js` lo excluye de `marco2d`). Ver `estudio/README.md` |
 | `static/intro_satelital/` | Estructura | Intro satelital (del mapa 2D al 3D): escena Three.js, reproductor, mosaico de satélite |
-| `static/manual.html` | Documento aparte | Manual de usuario, servido en `app/static/manual.html` (tiene su propio CSS) |
+| `static/manual.html`, `static/manual/` | Documento aparte | Manual de usuario, servido en `app/static/manual.html` (tiene su propio CSS), y sus capturas de pantalla |
 | `.streamlit/config.toml` | Estética | Colores de los widgets de Streamlit en claro y oscuro (deben coincidir con los tokens) |
 
 ## Pantallas
@@ -254,7 +256,7 @@ En el celular la tarjeta flota abajo, con margen, y las dos columnas van una deb
 
 ### Manual
 
-`static/manual.html` es una página aparte, con su propio CSS. Describe la interfaz con los nombres de sus botones: si cambias textos visibles de la app, revísalo.
+`static/manual.html` es una página aparte, con su propio CSS y estética de carta topográfica (sin vidrio), pensada para usuarios y para el IDEAM: portada con un relieve hipsométrico dibujado en un `canvas`, una rosa de los vientos como índice (cada rumbo lleva a un capítulo y la brújula del índice lateral apunta al capítulo que se lee) y tablas en forma de leyenda, con un signo SVG por fila. Letras Mozilla Headline, Mozilla Text y Red Hat Mono (Google Fonts). Sin emojis ni símbolos Unicode como iconos: todo signo es SVG. Cubre cualquier variable y cualquier zona, no solo hidrología. Empieza por la comparación con el portal DHIME y sigue los tres pasos. Describe la interfaz con los nombres de sus botones: si cambias textos visibles de la app, revísalo. Las capturas (`static/manual/*.jpg`, 1600 px de ancho) se tomaron con la app simulada (`tests/interfaz/app_simulada.py`) con el relieve real, a 2× y reducidas; si cambia una pantalla, hay que volver a tomarla. Llevan datos de ejemplo, y el pie del manual lo dice.
 
 ## Cómo se arma la página en cada corrida
 

@@ -75,6 +75,25 @@ def a_lonlat(x, y):
     return Transformer.from_crs(terreno.CRS_TRABAJO, terreno.CRS_GEOGRAFICO, always_xy=True).transform(x, y)
 
 
+def valle_con_afluente(ruta: Path) -> Path:
+    """Cauce principal por la columna 30 (sale por la última fila) y un afluente por la fila 35 que entra desde el
+    oeste: una sola confluencia, en la celda (35, 30). Cada celda sube desde el cauce más cercano."""
+    from scipy.ndimage import distance_transform_edt
+    cauce = np.zeros((N, N), dtype=bool)
+    z_cauce = np.zeros((N, N))
+    for f in range(5, N):
+        cauce[f, 30], z_cauce[f, 30] = True, 2600 + (N - 1 - f)
+    for c in range(0, 30):
+        cauce[35, c], z_cauce[35, c] = True, 2600 + (N - 1 - 35) + (30 - c)
+    dist, (fi, ci) = distance_transform_edt(~cauce, return_indices=True)
+    z = z_cauce[fi, ci] + 2.0 * dist
+    perfil = dict(driver="GTiff", height=N, width=N, count=1, dtype="float32", crs=terreno.CRS_TRABAJO,
+                  transform=from_origin(X0, Y0, 30, 30), nodata=terreno.NODATA)
+    with rasterio.open(ruta, "w", **perfil) as d:
+        d.write(z.astype("float32"), 1)
+    return ruta
+
+
 class Fuentes(unittest.TestCase):
     def test_cada_paso_cita_fuentes_registradas(self):
         for p in pasos.PASOS.values():
@@ -189,6 +208,23 @@ class Terreno(unittest.TestCase):
         # Res. 940 de 2026: áreas en hectáreas con dos decimales
         self.assertEqual(round(float(cu["area_ha"].iloc[0]), 2), float(cu["area_ha"].iloc[0]))
 
+    def test_prueba_de_borde_ve_la_zona_sin_dato_aunque_haya_una_celda_de_margen(self):
+        mascara = np.zeros((10, 10), dtype=bool)
+        mascara[2:6, 4] = True
+        sin_dato = np.zeros((10, 10), dtype=bool)
+        sin_dato[8:, :] = True          # la cuenca termina en la fila 5; la fila 7 es dato, la 8 ya no
+        self.assertEqual(terreno.lados_en_borde(mascara, sin_dato), [])
+        mascara[6:8, 4] = True          # la cuenca llega hasta la fila 7, a una celda de la zona sin dato
+        self.assertEqual(terreno.lados_en_borde(mascara, sin_dato), ["zona sin dato"])
+
+    def test_ampliar_bbox_cruza_a_la_tesela_vecina(self):
+        # Una cuenca cortada al norte de 5° N necesita la tesela de 5° a 6° N que antes no se leía
+        antes = terreno.teselas_copernicus((-73.9, 4.5, -73.7, 4.99))
+        despues = terreno.teselas_copernicus(terreno.ampliar_bbox((-73.9, 4.5, -73.7, 4.99), ["norte"]))
+        self.assertEqual(len(antes), 1)
+        self.assertEqual(len(despues), 2)
+        self.assertTrue(set(antes) < set(despues))
+
     def test_ampliar_bbox_solo_hacia_los_lados_cortados(self):
         self.assertEqual(terreno.ampliar_bbox((-74, 4, -73, 5), ["norte"]), (-74, 4, -73, 5.1))
         self.assertEqual(terreno.ampliar_bbox((-74, 4, -73, 5), ["zona sin dato"]), (-74.1, 3.9, -72.9, 5.1))
@@ -196,6 +232,75 @@ class Terreno(unittest.TestCase):
     def test_bbox_invalido(self):
         with self.assertRaises(terreno.ErrorTerreno):
             terreno._validar_bbox((-73, 4, -74, 5))
+
+
+class Subcuencas(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.flujo = terreno.acondicionar(valle_con_afluente(Path(cls.tmp.name) / "y.tif"))
+        lon, lat = a_lonlat(X0 + 30 * 30 + 15, Y0 - 57 * 30 - 15)
+        # la salida queda en la fila 58, no en el borde del modelo: allí pysheds no enruta las celdas
+        cls.cuenca = terreno.delinear(cls.flujo, terreno.ubicar_punto_cierre(cls.flujo, lon, lat, radio_m=30))
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def test_confluencia_unica_con_area_del_afluente_menor(self):
+        c = terreno.confluencias(self.flujo, self.cuenca, umbral_km2=0.2)
+        self.assertEqual(len(c), 1)
+        self.assertEqual(c["afluentes"].iloc[0], 2)
+        self.assertLess(c["area_menor_km2"].iloc[0], c["area_km2"].iloc[0])
+        # con un umbral mayor que el afluente menor, la confluencia deja de ser candidata
+        grande = float(c["area_menor_km2"].iloc[0]) + 0.01
+        self.assertEqual(len(terreno.confluencias(self.flujo, self.cuenca, umbral_km2=grande)), 0)
+
+    def test_subcuencas_suman_la_cuenca_y_tienen_madre_e_hijas(self):
+        sc = terreno.subdividir(self.flujo, self.cuenca, umbral_km2=0.2)
+        self.assertEqual(len(sc), 3)       # la salida y los dos afluentes de la confluencia
+        self.assertAlmostEqual(sc.tabla["area_km2"].sum(), self.cuenca.area_km2, places=6)
+        self.assertEqual(int((sc.etiquetas > 0).sum()), self.cuenca.celdas)
+        self.assertEqual(sc.tabla["id"].iloc[0], "SC-01")
+        self.assertAlmostEqual(sc.tabla["area_acumulada_km2"].iloc[0], self.cuenca.area_km2, places=6)
+        self.assertIsNone(sc.madre("SC-01"))
+        self.assertEqual(sorted(sc.hijas("SC-01")), ["SC-02", "SC-03"])
+        self.assertEqual(sc.madre("SC-02"), "SC-01")
+        self.assertEqual(sorted(sc.con_aguas_arriba("SC-01")), ["SC-01", "SC-02", "SC-03"])
+        # el área acumulada de la madre es lo propio más lo de las hijas
+        t = sc.tabla.set_index("id")
+        self.assertAlmostEqual(t.loc["SC-01", "area_acumulada_km2"],
+                               t.loc["SC-01", "area_km2"] + t.loc["SC-02", "area_acumulada_km2"]
+                               + t.loc["SC-03", "area_acumulada_km2"], places=6)
+        # los polígonos también suman la cuenca (las subcuencas no se traslapan ni dejan huecos)
+        self.assertAlmostEqual(sc.poligonos.geometry.area.sum() / 1e6, self.cuenca.poligono.area / 1e6,
+                               delta=0.01 * self.cuenca.area_km2)
+
+    def test_umbral_alto_deja_la_cuenca_entera(self):
+        sc = terreno.subdividir(self.flujo, self.cuenca, umbral_km2=self.cuenca.area_km2 / 2 + 0.5)
+        self.assertEqual(len(sc), 1)
+        self.assertAlmostEqual(sc.tabla["area_km2"].iloc[0], self.cuenca.area_km2, places=6)
+        self.assertEqual(sc.hijas("SC-01"), [])
+
+    def test_mas_umbral_menos_subcuencas(self):
+        n = [len(terreno.subdividir(self.flujo, self.cuenca, u)) for u in (0.05, 0.2, 1.0)]
+        self.assertGreaterEqual(n[0], n[1])
+        self.assertGreaterEqual(n[1], n[2])
+
+    def test_umbral_invalido(self):
+        with self.assertRaises(terreno.ErrorTerreno):
+            terreno.confluencias(self.flujo, self.cuenca, 0)
+
+    def test_exporta_subcuencas_y_confluencias_al_geopackage(self):
+        import geopandas as gpd
+        sc = terreno.subdividir(self.flujo, self.cuenca, 0.2)
+        cap = terreno.capas(self.cuenca, None, "dem_propio", None, sc,
+                            terreno.confluencias(self.flujo, self.cuenca, 0.2))
+        self.assertIn("subcuencas", cap)
+        self.assertIn("confluencias", cap)
+        gpkg = terreno.exportar_gpkg(cap, Path(self.tmp.name) / "s.gpkg")
+        self.assertEqual(len(gpd.read_file(gpkg, layer="subcuencas")), 3)
+        self.assertEqual(gpd.read_file(gpkg, layer="subcuencas").crs.to_epsg(), 9377)
 
 
 if __name__ == "__main__":

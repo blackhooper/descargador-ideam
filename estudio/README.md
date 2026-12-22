@@ -52,16 +52,28 @@ bibliografía en APA 7.
 3. **Flujo.** Relleno de depresiones (Barnes et al., 2014a), zonas planas (Barnes et al., 2014b), dirección D8 (O'Callaghan y Mark, 1984) y acumulación. Es el procedimiento del IDEAM (2013, p. 104).
 4. **Punto de cierre.** Clic, estación hidrológica del catálogo IDEAM o coordenadas. Se ajusta a la celda de mayor acumulación dentro del radio (300 m por defecto).
 5. **Cuenca y red.** Polígono, área, elevaciones y red con orden de Strahler. El umbral de la red (1 km² por defecto) queda declarado.
-6. **Comparación.** La misma cuenca con el SRTM (Mapzen Terrain Tiles). Se informan la diferencia de área y la coincidencia (intersección sobre unión).
-7. **Exportar.** GeoPackage en EPSG:9377 (áreas en ha con dos decimales, Res. 940 de 2026), KML en WGS84 y el estudio completo en ZIP.
+6. **Subcuencas.** Un deslizable fija el área mínima de un afluente (5 km² por defecto, **distinto del umbral de la red**: este solo explora). Cada afluente de una confluencia cierra una subcuenca (`terreno.subdividir`); la tabla da área propia y acumulada, a cuál drena (madre) y de cuáles recibe (hijas), con botones para subir y bajar, y cualquier salida se puede usar como nuevo punto de cierre. Las confluencias candidatas (`terreno.confluencias`) se dibujan en el mapa. Método: HEC-GeoHMS (Fleming y Doan, 2013), sin fusionar tramos pequeños.
+7. **Comparación.** La misma cuenca con el SRTM (Mapzen Terrain Tiles). Se informan la diferencia de área y la coincidencia (intersección sobre unión).
+8. **Exportar.** GeoPackage en EPSG:9377, con las capas cuenca, punto de cierre, red, subcuencas y confluencias (áreas en ha con dos decimales, Res. 940 de 2026), KML en WGS84 y el estudio completo en ZIP.
 
-**Validación con el río Teusacá** (estación RÍO TEUSACA - APOSENTOS, 2120700404):
+**Validación con el río Teusacá** (estación RÍO TEUSACA - APOSENTOS, 2120700404; 22 dic 2026, Copernicus GLO-30 en línea, área de trabajo -74,12 a -73,70 de longitud y 4,55 a 5,15 de latitud):
 
 | | Resultado |
 |---|---|
-| Área con Copernicus | 358,01 km², frente a 358,24 km² del POMCA del río Bogotá (CAR, 2019, tabla 5.9), un 0,06 % de diferencia |
+| Área con el punto ajustado a 300 m | 359,60 km², frente a 358,24 km² del POMCA del río Bogotá (CAR, 2019, tabla 5.9): +0,38 % |
+| Área con el punto elegido por área parecida a la oficial (radio 1 km) | 358,47 km²: +0,06 % |
 | Elevaciones | 2548 a 3668 m, frente a 2565 a 3684 m del POMCA |
-| Área con SRTM | 349,72 km², con 94,7 % de coincidencia |
+| Subcuencas con afluentes de al menos 25 km² | 5, con 2 confluencias; con 10 km², 17 subcuencas; siempre suman 358,47 km² |
+
+El valor de 358,01 km² que figuraba antes no se pudo reproducir con el modelo de hoy; las cifras de arriba sí. Con un
+área de trabajo sin margen al sur (de 4,80°) la cuenca sale de 132 km², **cortada**, y la prueba de borde no la
+detectaba; ya la detecta (ver la nota técnica).
 
 **Nota técnica.** pysheds no enruta la celda del borde del modelo, así que la prueba de borde revisa las dos
-primeras filas y columnas de cada lado. Una prueba con un D8 escrito aparte lo verifica.
+primeras filas y columnas de cada lado. Las zonas sin dato se revisan a menos de dos celdas (no una), porque al
+reproyectar quedan franjas sin dato en los bordes y pysheds detiene la cuenca una celda antes. Una prueba con un D8
+escrito aparte lo verifica. El área acumulada de las subcuencas sale de sumar subcuencas, no de la acumulación de
+pysheds, que cuenta celdas del borde que la cuenca delimitada no incluye.
+
+**Tesela vecina.** «Ampliar el área» agranda el rectángulo hacia el lado cortado y, como Copernicus se lee por
+ventana y las teselas se unen en un mosaico (`teselas_copernicus`), la tesela vecina de 1° se baja y se une sola.

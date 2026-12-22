@@ -83,6 +83,16 @@ _PASOS = [
          "umbral queda declarado en los resultados y en el informe, para compararlo con la red oficial.",
          ("mads_rondas_2018", "strahler_1957", "ideam_era_2013"),
          "El umbral de área para la red (1 km² por defecto)."),
+    Paso("terreno.subcuencas", "Subcuencas y confluencias",
+         "El deslizable fija el área mínima de un afluente. Donde dos cauces con al menos esa área se unen hay una "
+         "confluencia, y cada afluente cierra una subcuenca; la que queda aguas abajo recoge lo demás. Las subcuencas "
+         "suman exactamente la cuenca. La tabla dice a cuál drena cada una y de cuáles recibe, para subir a la madre "
+         "o bajar a las hijas, y cualquier salida se puede usar como nuevo punto de cierre.",
+         "Los modelos de lluvia-escorrentía y la morfometría se calculan por subcuenca, así que la cuenca se divide "
+         "antes de ellos. Este umbral es solo de exploración y es "
+         "distinto del de la red de drenaje: no cambia la densidad de drenaje que se reporta.",
+         ("hec_geohms_2013", "ideam_era_2013"),
+         "El área mínima de afluente (5 km² por defecto) y cuáles confluencias se usan como puntos de cierre."),
     Paso("terreno.comparacion", "Comparación con un segundo modelo",
          "La cuenca se delimita también con el SRTM de la NASA, un modelo independiente de Copernicus, y se comparan "
          "el área y la coincidencia de los dos polígonos. El punto se ubica en el SRTM buscando el área que más se "

@@ -15,9 +15,8 @@ import time
 import openpyxl
 from PIL import Image
 
-from modules import buscador_rios, dhime_enriquecimiento, ideam_downloader, terreno
+from modules import buscador_lugares, buscador_rios, dhime_enriquecimiento, ideam_downloader, terreno
 
-from modules import buscador_lugares, dhime_enriquecimiento, ideam_downloader, terreno
 ESPERA_BLOQUE = float(os.environ.get("SIMULADO_ESPERA", "0.3"))
 ESPERA_API = float(os.environ.get("SIMULADO_API", "0.2"))
 

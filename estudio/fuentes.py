@@ -145,6 +145,12 @@ _FUENTES = [
            "Para ubicar una estación sobre la red de un modelo de elevación se busca, dentro de un radio, la celda "
            "cuya área aportante coincide mejor con el área conocida."),
     # --- Controles propios ---
+    Fuente("hec_geohms_2013",
+           "Fleming, M. J., y Doan, J. H. (2013). HEC-GeoHMS geospatial hydrologic modeling extension: User's manual "
+           "(versión 10.1). U.S. Army Corps of Engineers, Hydrologic Engineering Center.",
+           "Fleming y Doan (2013)", "literatura", "",
+           "Subdivisión de la cuenca en subcuencas a partir de los cauces del modelo de elevación, con las "
+           "confluencias como salidas. Ningún documento colombiano fija el método."),
     Fuente("herramienta_control_borde",
            "Control de esta herramienta: prueba de borde del área aportante.",
            "Control propio", "sin_fuente", "",

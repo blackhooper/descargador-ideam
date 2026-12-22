@@ -384,13 +384,22 @@ def lados_en_borde(mascara: np.ndarray, sin_dato: np.ndarray) -> list[str]:
     if mascara[:, -2:].any():
         lados.append("este")
     if sin_dato.any():
-        # una celda de la cuenca vecina (4 direcciones) de una celda sin dato
-        vecino = np.zeros_like(sin_dato)
-        vecino[1:, :] |= sin_dato[:-1, :]
-        vecino[:-1, :] |= sin_dato[1:, :]
-        vecino[:, 1:] |= sin_dato[:, :-1]
-        vecino[:, :-1] |= sin_dato[:, 1:]
-        if (vecino & mascara).any():
+        # Una celda de la cuenca a menos de 2 celdas (8 vecinos) de una zona sin dato. Con una sola celda no alcanza:
+        # pysheds manda al borde del dato las celdas que lo tocan, así que la cuenca se detiene una celda antes y no
+        # llega a tocar la zona sin dato (pasó con el Teusacá en un área sin margen al sur).
+        cerca = sin_dato.copy()
+        for _ in range(2):
+            ampliada = cerca.copy()
+            ampliada[1:, :] |= cerca[:-1, :]
+            ampliada[:-1, :] |= cerca[1:, :]
+            ampliada[:, 1:] |= cerca[:, :-1]
+            ampliada[:, :-1] |= cerca[:, 1:]
+            ampliada[1:, 1:] |= cerca[:-1, :-1]
+            ampliada[:-1, :-1] |= cerca[1:, 1:]
+            ampliada[1:, :-1] |= cerca[:-1, 1:]
+            ampliada[:-1, 1:] |= cerca[1:, :-1]
+            cerca = ampliada
+        if (cerca & mascara).any():
             lados.append("zona sin dato")
     return lados
 
@@ -436,6 +445,160 @@ def red_drenaje(flujo: Flujo, cuenca: Cuenca, umbral_km2: float) -> gpd.GeoDataF
 
 
 # ---------------------------------------------------------------------------------------------------------------
+# 4b. Subcuencas y confluencias
+# ---------------------------------------------------------------------------------------------------------------
+_DESPLAZ = {64: (-1, 0), 128: (-1, 1), 1: (0, 1), 2: (1, 1), 4: (1, 0), 8: (1, -1), 16: (0, -1), 32: (-1, -1)}
+
+
+def _destinos(flujo: Flujo, mascara: np.ndarray) -> np.ndarray:
+    """Índice (fila*columnas+columna) de la celda a la que drena cada celda, o -1 si sale de la cuenca."""
+    filas, cols = mascara.shape
+    d = np.asarray(flujo.fdir).astype("int64")
+    df = np.zeros(d.shape, dtype="int64")
+    dc = np.zeros(d.shape, dtype="int64")
+    for codigo, (a, b) in _DESPLAZ.items():
+        sel = d == codigo
+        df[sel], dc[sel] = a, b
+    ff, cc = np.indices(d.shape)
+    nf, nc = ff + df, cc + dc
+    dentro = (np.abs(df) + np.abs(dc) > 0) & (nf >= 0) & (nf < filas) & (nc >= 0) & (nc < cols)
+    destino = np.where(dentro, nf * cols + nc, -1)
+    destino[~mascara] = -1
+    plano = destino.ravel()
+    plano[(plano >= 0) & ~mascara.ravel()[np.clip(plano, 0, None)]] = -1
+    return plano
+
+
+def _afluentes(flujo: Flujo, cuenca: Cuenca, umbral_km2: float):
+    """Celdas de cauce (área aportante >= umbral) que desembocan en otra celda de cauce. Devuelve los índices planos de
+    las celdas de cauce, sus destinos y el área aportante de cada celda (km²)."""
+    acc = flujo.acc_km2().ravel()
+    dest = _destinos(flujo, cuenca.mascara)
+    cauce = (acc >= umbral_km2) & cuenca.mascara.ravel()
+    idx = np.flatnonzero(cauce & (dest >= 0))
+    idx = idx[cauce[dest[idx]]]
+    return idx, dest, acc
+
+
+def confluencias(flujo: Flujo, cuenca: Cuenca, umbral_km2: float) -> gpd.GeoDataFrame:
+    """Confluencias candidatas a punto de cierre: celdas donde se unen dos o más cauces que ya tienen al menos
+    `umbral_km2` de área aportante cada uno. `area_menor_km2` es la del afluente más pequeño (lo que decide si la
+    confluencia aparece al mover el deslizable) y `area_km2` la de toda la cuenca aguas arriba de la confluencia."""
+    if umbral_km2 <= 0:
+        raise ErrorTerreno("El umbral de las subcuencas debe ser mayor que cero.")
+    idx, dest, acc = _afluentes(flujo, cuenca, umbral_km2)
+    cols = ["area_km2", "area_menor_km2", "afluentes", "geometry"]
+    if idx.size == 0:
+        return gpd.GeoDataFrame(columns=cols, geometry="geometry", crs=CRS_TRABAJO)
+    ancho = cuenca.mascara.shape[1]
+    filas = []
+    destinos, cuenta = np.unique(dest[idx], return_counts=True)
+    for d, n in zip(destinos, cuenta):
+        if n < 2:
+            continue
+        entran = idx[dest[idx] == d]
+        f, c = divmod(int(d), ancho)
+        x, y = xy(flujo.transform, f, c)
+        filas.append({"area_km2": float(acc[d]), "area_menor_km2": float(acc[entran].min()), "afluentes": int(n),
+                      "geometry": Point(x, y)})
+    return gpd.GeoDataFrame(filas, columns=cols, geometry="geometry", crs=CRS_TRABAJO).sort_values(
+        "area_km2", ascending=False, ignore_index=True)
+
+
+@dataclass
+class Subcuencas:
+    umbral_km2: float
+    etiquetas: np.ndarray       # entero por celda: 0 fuera de la cuenca, 1..n el número de la subcuenca
+    tabla: object               # pandas.DataFrame, una fila por subcuenca (ver `subdividir`)
+    poligonos: gpd.GeoDataFrame  # la misma tabla con la geometría, en EPSG:9377
+
+    def __len__(self):
+        return len(self.tabla)
+
+    def madre(self, id_: str):
+        """Subcuenca a la que drena `id_` (la que está aguas abajo), o None si es la salida de la cuenca."""
+        m = self.tabla.loc[self.tabla["id"] == id_, "madre"].iloc[0]
+        return m or None
+
+    def hijas(self, id_: str) -> list[str]:
+        """Subcuencas que drenan directamente a `id_` (las de aguas arriba)."""
+        return list(self.tabla.loc[self.tabla["madre"] == id_, "id"])
+
+    def con_aguas_arriba(self, id_: str) -> list[str]:
+        """`id_` y todas las subcuencas que le aportan, directa o indirectamente."""
+        grupo, pend = [], [id_]
+        while pend:
+            k = pend.pop()
+            grupo.append(k)
+            pend.extend(self.hijas(k))
+        return grupo
+
+
+def subdividir(flujo: Flujo, cuenca: Cuenca, umbral_km2: float) -> Subcuencas:
+    """Divide la cuenca en subcuencas con un deslizable de área (plan, etapa 1, paso 4).
+
+    Un cauce es toda celda con al menos `umbral_km2` de área aportante. En cada confluencia de dos o más cauces, cada
+    afluente cierra una subcuenca (su salida es la celda justo antes de la confluencia); la que queda aguas abajo
+    recoge lo que no pertenece a ningún afluente. Al subir el umbral hay menos subcuencas y más grandes; con un umbral
+    mayor que la mitad de la cuenca casi no hay confluencias y la cuenca queda entera. Las subcuencas suman
+    exactamente el área de la cuenca: cada celda va a la subcuenca de la primera salida que encuentra al seguir su
+    camino de drenaje (método de HEC-GeoHMS, sin la fusión de tramos pequeños)."""
+    import pandas as pd
+
+    idx, dest, acc = _afluentes(flujo, cuenca, umbral_km2)
+    ancho = cuenca.mascara.shape[1]
+    raiz = cuenca.punto.fila * ancho + cuenca.punto.columna
+    salidas = {int(raiz)}
+    destinos, cuenta = np.unique(dest[idx], return_counts=True)
+    confl = set(int(d) for d, n in zip(destinos, cuenta) if n >= 2)
+    salidas.update(int(i) for i in idx if int(dest[i]) in confl)
+    # Se numeran de mayor a menor área aportante: SC-01 es la salida de toda la cuenca
+    orden = sorted(salidas, key=lambda i: (-acc[i], i))
+    numero = {i: k + 1 for k, i in enumerate(orden)}
+
+    plano = cuenca.mascara.ravel()
+    etiqueta = np.zeros(plano.size, dtype="int32")
+    celdas = np.flatnonzero(plano)
+    # Aguas abajo siempre tiene más área aportante: recorriendo de mayor a menor, el destino ya tiene su etiqueta
+    for i in celdas[np.argsort(-acc[celdas], kind="stable")]:
+        n = numero.get(int(i))
+        etiqueta[i] = n if n else (etiqueta[dest[i]] if dest[i] >= 0 else 0)
+    etiquetas = etiqueta.reshape(cuenca.mascara.shape)
+
+    elev = np.asarray(flujo.dem, dtype="float64")
+    filas = []
+    for i in orden:
+        k = numero[i]
+        m = etiquetas == k
+        e = elev[m & (elev != NODATA)]
+        d = dest[i]
+        madre = int(etiqueta[d]) if d >= 0 and etiqueta[d] else 0
+        f, c = divmod(i, ancho)
+        x, y = xy(flujo.transform, f, c)
+        filas.append({"id": f"SC-{k:02d}", "area_km2": float(m.sum() * flujo.area_celda_km2),
+                      "area_acumulada_km2": float(acc[i]), "madre": f"SC-{madre:02d}" if madre else "",
+                      "elev_min_m": float(e.min()), "elev_max_m": float(e.max()), "elev_media_m": float(e.mean()),
+                      "cierre_x": float(x), "cierre_y": float(y)})
+    tabla = pd.DataFrame(filas)
+    # El área acumulada sale de sumar las subcuencas (no de la acumulación de pysheds, que en las celdas del borde del
+    # modelo no coincide con la cuenca delimitada): así la madre siempre vale lo propio más lo de sus hijas.
+    acumulada = dict(zip(tabla["id"], tabla["area_km2"]))
+    for k in reversed(list(tabla["id"])):                # las hijas siempre tienen número mayor que su madre
+        madre = tabla.loc[tabla["id"] == k, "madre"].iloc[0]
+        if madre:
+            acumulada[madre] += acumulada[k]
+    tabla["area_acumulada_km2"] = tabla["id"].map(acumulada)
+    tabla["hijas"] = [", ".join(tabla.loc[tabla["madre"] == k, "id"]) for k in tabla["id"]]
+    geoms = []
+    for k in range(1, len(orden) + 1):
+        m = etiquetas == k
+        geoms.append(unary_union([shape(g) for g, v in rasterio.features.shapes(
+            m.astype("uint8"), mask=m, transform=flujo.transform) if v == 1]))
+    poligonos = gpd.GeoDataFrame(tabla.copy(), geometry=geoms, crs=CRS_TRABAJO)
+    return Subcuencas(float(umbral_km2), etiquetas, tabla, poligonos)
+
+
+# ---------------------------------------------------------------------------------------------------------------
 # 5. Comparar con un segundo modelo y exportar
 # ---------------------------------------------------------------------------------------------------------------
 def comparar_cuencas(a: Cuenca, b: Cuenca) -> dict:
@@ -447,7 +610,8 @@ def comparar_cuencas(a: Cuenca, b: Cuenca) -> dict:
             "coincidencia_pct": 100 * inter / union if union else 0.0}
 
 
-def capas(cuenca: Cuenca, red: gpd.GeoDataFrame | None, fuente_dem: str, umbral_km2: float | None):
+def capas(cuenca: Cuenca, red: gpd.GeoDataFrame | None, fuente_dem: str, umbral_km2: float | None,
+          subcuencas: "Subcuencas | None" = None, confluencias_: gpd.GeoDataFrame | None = None):
     """Las tres capas del resultado, en EPSG:9377, con áreas en hectáreas (2 decimales) y longitudes (1 decimal)
     como pide la Res. 940 de 2026."""
     gc = gpd.GeoDataFrame([{"area_ha": round(cuenca.area_km2 * 100, 2), "area_km2": round(cuenca.area_km2, 2),
@@ -463,6 +627,17 @@ def capas(cuenca: Cuenca, red: gpd.GeoDataFrame | None, fuente_dem: str, umbral_
         gr["longitud_km"] = gr["longitud_km"].round(3)
         gr["umbral_km2"] = umbral_km2
         salida["red_drenaje"] = gr
+    if subcuencas is not None and len(subcuencas):
+        gs = subcuencas.poligonos.copy()
+        gs["area_ha"] = (gs["area_km2"] * 100).round(2)
+        for c in ("area_km2", "area_acumulada_km2"):
+            gs[c] = gs[c].round(3)
+        for c in ("elev_min_m", "elev_max_m", "elev_media_m", "cierre_x", "cierre_y"):
+            gs[c] = gs[c].round(1)
+        gs["umbral_subcuencas_km2"] = subcuencas.umbral_km2
+        salida["subcuencas"] = gs
+    if confluencias_ is not None and len(confluencias_):
+        salida["confluencias"] = confluencias_.round(3)
     return salida
 
 

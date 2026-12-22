@@ -22,7 +22,8 @@ from modules import estilo, geo_input, ideam_catalog
 
 ETAPAS = ["Terreno", "Morfometría", "Datos", "Clima", "Suelos", "Lluvia de diseño", "Caudales", "Informe"]
 RADIO_DEFECTO_M = 300
-UMBRAL_DEFECTO_KM2 = 1.0
+UMBRAL_DEFECTO_KM2 = 1.0           # red de drenaje del informe
+UMBRAL_SUB_DEFECTO_KM2 = 5.0       # exploración de subcuencas: es un umbral distinto del de la red (plan, etapa 1, paso 7)
 PREFIJO = "est_"   # todo lo del estudio en session_state lleva este prefijo: no choca con el descargador
 
 
@@ -69,13 +70,13 @@ ss = _Estado()
 # session_state si el control aparece en una corrida posterior (los resultados salen después), así que el valor
 # inicial se le pasa con `default`/`value`; (2) la copia va al principio porque partes de arriba de la página (el
 # modelo en preparación, el mapa) necesitan ya el valor nuevo.
-CONTROLES = ("modo_area", "fuente_dem", "modo_punto", "radio", "umbral")
+CONTROLES = ("modo_area", "fuente_dem", "modo_punto", "radio", "umbral", "umbral_sub")
 
 
 def _preparar_estado():
     for clave, valor in {"estudio": None, "bbox": None, "modo_area": "Dibujar", "fuente_dem": "Copernicus",
                          "modo_punto": "Mapa", "punto": None, "radio": RADIO_DEFECTO_M,
-                         "umbral": UMBRAL_DEFECTO_KM2, "resultado": None, "aviso": None, "vista": None,
+                         "umbral": UMBRAL_DEFECTO_KM2, "umbral_sub": UMBRAL_SUB_DEFECTO_KM2, "resultado": None, "aviso": None, "vista": None,
                          "dem_subido": None, "auto_delinear": False, "version_mapa": 0}.items():
         ss.setdefault(clave, valor)
     if ss.estudio is None:
@@ -200,7 +201,7 @@ def _es(valor: float, decimales: int = 2) -> str:
     return f"{valor:,.{decimales}f}".replace(",", "X").replace(".", ",").replace("X", ".")
 
 
-def _delinear():
+def _delinear(radio_m: float | None = None):
     ss.aviso = None
     t = _estado("principal")
     if not ss.bbox:
@@ -218,7 +219,7 @@ def _delinear():
     dem, flujo = t.resultado
     lon, lat = ss.punto["lon"], ss.punto["lat"]
     try:
-        punto = terreno.ubicar_punto_cierre(flujo, lon, lat, radio_m=ss.radio)
+        punto = terreno.ubicar_punto_cierre(flujo, lon, lat, radio_m=radio_m or ss.radio)
         cuenca = terreno.delinear(flujo, punto)
     except terreno.ErrorTerreno as e:
         ss.aviso = (str(e), "")
@@ -239,6 +240,21 @@ def _delinear():
                                "ajuste_punto_m": round(punto.distancia_m, 1)}
 
 
+def _elegir_sub(id_: str):
+    st.session_state["est_sub_sel"] = id_
+
+
+def _cerrar_en_sub(id_: str):
+    """Usa la salida de una subcuenca (una confluencia) como punto de cierre y delimita esa cuenca."""
+    sub = ss.resultado["sub"]
+    fila = sub.tabla[sub.tabla["id"] == id_].iloc[0]
+    lon, lat = gpd.GeoSeries.from_xy([fila["cierre_x"]], [fila["cierre_y"]], crs=terreno.CRS_TRABAJO).to_crs(
+        terreno.CRS_GEOGRAFICO).iloc[0].coords[0]
+    ss.punto = {"lon": lon, "lat": lat, "origen": f"salida de la subcuenca {id_}"}
+    st.session_state.pop("est_sub_sel", None)
+    _delinear(radio_m=30)     # una celda: el punto ya está sobre el cauce, no se debe mover a otro río
+
+
 def _ampliar():
     cuenca = ss.resultado["cuenca"]
     _poner_bbox(terreno.ampliar_bbox(ss.bbox, cuenca.lados_borde), "ampliado por la prueba de borde")
@@ -252,6 +268,10 @@ def _red_y_comparacion(t_principal, t_comparacion):
     cuenca, flujo = res["cuenca"], t_principal.resultado[1]
     if res.get("umbral_red") != ss.umbral:
         res["red"], res["umbral_red"] = terreno.red_drenaje(flujo, cuenca, ss.umbral), ss.umbral
+    if res.get("umbral_sub") != ss.umbral_sub:
+        res["umbral_sub"] = ss.umbral_sub
+        res["confluencias"] = terreno.confluencias(flujo, cuenca, ss.umbral_sub)
+        res["sub"] = terreno.subdividir(flujo, cuenca, ss.umbral_sub)
     if "comparacion" not in res and t_comparacion is not None and t_comparacion.estado == "listo":
         flujo2 = t_comparacion.resultado[1]
         try:
@@ -407,6 +427,20 @@ def pantalla():
             folium.GeoJson(g.__geo_interface__, style_function=lambda _: {"color": "#0E6B36", "weight": 2.5,
                                                                           "fillColor": "#22C55E", "fillOpacity": 0.12},
                            tooltip="Cuenca").add_to(capa)
+            sub = res.get("sub")
+            if sub is not None and len(sub) > 1:
+                elegida = st.session_state.get("est_sub_sel")
+                gs = sub.poligonos.to_crs(terreno.CRS_GEOGRAFICO)
+                folium.GeoJson(
+                    gs[["id", "area_km2", "geometry"]].round(2).__geo_interface__,
+                    style_function=lambda f: {"color": "#7A4B00", "weight": 1.2, "fillColor": "#F59E0B",
+                                              "fillOpacity": 0.28 if f["properties"]["id"] == elegida else 0.06},
+                    tooltip=folium.GeoJsonTooltip(["id", "area_km2"], ["Subcuenca", "Área propia (km²)"])).add_to(capa)
+                if len(res["confluencias"]):
+                    for cf in res["confluencias"].to_crs(terreno.CRS_GEOGRAFICO).itertuples():
+                        folium.CircleMarker([cf.geometry.y, cf.geometry.x], radius=3, color="#7A4B00", weight=1,
+                                            fill=True, fill_color="#FFFFFF", fill_opacity=1,
+                                            tooltip=f"Confluencia: afluente menor {cf.area_menor_km2:.1f} km²").add_to(capa)
             if len(res["red"]):
                 folium.GeoJson(res["red"].to_crs(terreno.CRS_GEOGRAFICO).__geo_interface__,
                                style_function=lambda f: {"color": "#0891B2", "weight": 0.8 + 0.6 * f["properties"]["orden"]},
@@ -487,8 +521,49 @@ def pantalla():
                      (f"{largo / cuenca.area_km2:.2f}".replace(".", ","), "Densidad de drenaje", "km/km² con este umbral")])
             ui.linea_fuentes(["mads_rondas_2018", "strahler_1957"])
 
+            # Subcuencas
+            ui.seccion("terreno.subcuencas", 6)
+            tope = max(1.0, round(cuenca.area_km2 / 2, 1))
+            st.slider("Área mínima de cada afluente para dividir (km²)", 0.5, tope, value=min(float(ss.umbral_sub), tope),
+                      step=0.5, key="est_umbral_sub_control", format="%.1f",
+                      help="Más bajo: más subcuencas y más pequeñas. Es un umbral distinto al de la red de drenaje: este "
+                           "solo sirve para explorar y dividir la cuenca.")
+            E.decidir("terreno.subcuencas", "umbral_km2", ss.umbral_sub, ["hec_geohms_2013"],
+                      por="hidrologo" if ss.umbral_sub != UMBRAL_SUB_DEFECTO_KM2 else "herramienta")
+            sub = ss.resultado["sub"]
+            ui.kpis([(f"{len(sub)}", "Subcuencas", f"Afluentes de al menos {_es(ss.umbral_sub, 1)} km²"),
+                     (f"{len(ss.resultado['confluencias'])}", "Confluencias", "Candidatas a punto de cierre"),
+                     (f"{_es(float(sub.tabla['area_km2'].min()))} km²", "Subcuenca más pequeña",
+                      f"La mayor: {_es(float(sub.tabla['area_km2'].max()))} km²")])
+            ui.linea_fuentes(["hec_geohms_2013", "ideam_era_2013"])
+            if len(sub) > 1:
+                tabla = sub.tabla[["id", "area_km2", "area_acumulada_km2", "madre", "hijas", "elev_media_m"]].rename(
+                    columns={"id": "Subcuenca", "area_km2": "Área propia (km²)", "area_acumulada_km2": "Área acumulada (km²)",
+                             "madre": "Drena a", "hijas": "Recibe de", "elev_media_m": "Elevación media (m)"})
+                st.dataframe(tabla, hide_index=True, width="stretch", height=min(320, 38 + 35 * len(tabla)),
+                             column_config={"Área propia (km²)": st.column_config.NumberColumn(format="%.2f"),
+                                            "Área acumulada (km²)": st.column_config.NumberColumn(format="%.2f"),
+                                            "Elevación media (m)": st.column_config.NumberColumn(format="%.0f")})
+                ids = list(sub.tabla["id"])
+                if st.session_state.get("est_sub_sel") not in ids:
+                    st.session_state.pop("est_sub_sel", None)
+                sel = st.selectbox("Subcuenca", ids, index=None, placeholder="Elige una subcuenca para verla en el mapa",
+                                   key="est_sub_sel")
+                if sel:
+                    madre, hijas = sub.madre(sel), sub.hijas(sel)
+                    botones = ([("madre", madre)] if madre else []) + [("hija", h) for h in hijas[:5]]
+                    if botones:
+                        cols = st.columns(len(botones))
+                        for col, (rol, k) in zip(cols, botones):
+                            col.button(("Subir a " if rol == "madre" else "Bajar a ") + k, key=f"est_ir_{k}",
+                                       on_click=_elegir_sub, args=(k,), width="stretch",
+                                       icon=":material/arrow_upward:" if rol == "madre" else ":material/arrow_downward:")
+                    st.button(f"Delimitar la cuenca que cierra en {sel}", key="est_cerrar_sub", on_click=_cerrar_en_sub,
+                              args=(sel,), width="stretch", icon=":material/target:",
+                              help="Usa la salida de esta subcuenca como punto de cierre y delimita su cuenca completa.")
+
             # Comparación con el segundo modelo
-            ui.seccion("terreno.comparacion", 6)
+            ui.seccion("terreno.comparacion", 7)
             otro = "SRTM (NASA)" if ss.fuente_dem == "Copernicus" else "Copernicus GLO-30"
             comp = ss.resultado.get("comparacion")
             if comp is None and (t_comparacion is None or t_comparacion.estado == "cargando"):
@@ -507,8 +582,9 @@ def pantalla():
                 ui.linea_fuentes(["ideam_protocolo_2018", "herramienta_comparar_dem", "lehner_2011_snapping"])
 
             # Exportar
-            ui.seccion("terreno.exportar", 7)
-            capas = terreno.capas(cuenca, red, ss.resultado["dem"].fuente, ss.umbral)
+            ui.seccion("terreno.exportar", 8)
+            capas = terreno.capas(cuenca, red, ss.resultado["dem"].fuente, ss.umbral, ss.resultado["sub"],
+                                  ss.resultado["confluencias"])
             gpkg = terreno.exportar_gpkg(capas, ALM.ruta_local(E.id, "terreno/cuenca.gpkg"))
             kml = terreno.exportar_kml(capas, ALM.ruta_local(E.id, "terreno/cuenca.kml"))
             c1, c2, c3 = st.columns(3)
@@ -527,7 +603,7 @@ def pantalla():
         estilo.md('<p class="y2k-hint">Cada fuente lleva su marca. Prioridad: entidades ambientales, luego otras '
                   'entidades oficiales; lo que no tiene norma colombiana se declara.</p>')
         claves = sorted({c for p_ in ("terreno.area", "terreno.dem", "terreno.flujo", "terreno.punto", "terreno.cuenca",
-                                      "terreno.red", "terreno.comparacion", "terreno.exportar")
+                                      "terreno.red", "terreno.subcuencas", "terreno.comparacion", "terreno.exportar")
                          for c in pasos.paso(p_).fuentes})
         ui.bibliografia(claves)
 

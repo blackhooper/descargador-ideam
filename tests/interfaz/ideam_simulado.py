@@ -15,7 +15,7 @@ import time
 import openpyxl
 from PIL import Image
 
-from modules import buscador_lugares, dhime_enriquecimiento, ideam_downloader, terreno
+from modules import buscador_lugares, buscador_rios, dhime_enriquecimiento, ideam_downloader, terreno
 
 ESPERA_BLOQUE = float(os.environ.get("SIMULADO_ESPERA", "0.3"))
 ESPERA_API = float(os.environ.get("SIMULADO_API", "0.2"))
@@ -150,6 +150,14 @@ def _tablas(*_a, **_k):
     return {"creado": time.time(), "programas": programas, "subredes": subredes, "homologacion": homologacion}
 
 
+def _hidrografia(capa, where):
+    """Un solo rio con nombre (el Teusaca, cerca de Bogota) en la capa de drenajes; el resto de capas, vacias."""
+    if capa != 0 or "T__S_C_" not in where:
+        return [], False
+    linea = {"type": "LineString", "coordinates": [[-73.98, 4.80], [-73.96, 4.85], [-73.94, 4.90]]}
+    return [{"properties": {"nombre_geografico": "Río Teusacá"}, "geometry": linea}], False
+
+
 LUGARES = {"zipaquira": [{"nombre": "Zipaquirá, Cundinamarca, Colombia", "lat": 5.0235, "lon": -74.004, "tipo": "town", "zoom": 12},
                          {"nombre": "Zipaquirá (vereda), Boyacá, Colombia", "lat": 5.6, "lon": -73.0, "tipo": "hamlet", "zoom": 14}]}
 
@@ -173,5 +181,6 @@ def instalar():
     ideam_downloader.descargar_excel_ideam = descargar_excel
     ideam_downloader.registrar_descargas_ideam = lambda *a, **k: None
     terreno._tile = _tesela
+    buscador_rios._consultar = _hidrografia
     buscador_lugares.buscar = buscar_lugar
     dhime_enriquecimiento.cargar_tablas = _tablas

@@ -301,3 +301,29 @@ class Etapas(unittest.TestCase):
     def test_calentar_empieza_pendiente(self):
         from estudio import calentar
         self.assertIn(calentar.estado()["fase"], ("pendiente", "calentando", "listo", "error"))
+
+
+class ResolucionSegunTamano(unittest.TestCase):
+    """Un río grande se calcula con celdas más gruesas para caber en la misma memoria."""
+
+    def test_la_resolucion_sube_con_el_tamano_de_la_ventana(self):
+        lado = lambda grados2: (0.0, 0.0, grados2 ** 0.5, grados2 ** 0.5)
+        m = cuenca_rio.MAX_GRADOS_CUADRADOS
+        self.assertEqual(cuenca_rio._resolucion_para(lado(m * 0.9)), 30.0)
+        self.assertEqual(cuenca_rio._resolucion_para(lado(m * 2.5)), 60.0)       # el Cravo Sur
+        self.assertEqual(cuenca_rio._resolucion_para(lado(m * 5)), 90.0)
+        cuenca_rio._comprobar_tamano(lado(m * 5.9))                               # cabe
+        with self.assertRaises(terreno.ErrorTerreno):
+            cuenca_rio._comprobar_tamano(lado(m * 6.1))
+
+    def test_las_celdas_gruesas_tienen_el_tamano_pedido(self):
+        import numpy as np
+        import rasterio.transform
+        with tempfile.TemporaryDirectory() as tmp:
+            z = (np.arange(36 * 36, dtype="float32").reshape(36, 36) / 10 + 2500)
+            tr = rasterio.transform.from_origin(-74.0, 5.0, 1 / 3600, 1 / 3600)
+            fino = terreno._reproyectar(z, tr, "EPSG:4326", (-74.0, 4.99, -73.99, 5.0), None, Path(tmp) / "a.tif")
+            grueso = terreno._reproyectar(z, tr, "EPSG:4326", (-74.0, 4.99, -73.99, 5.0), None, Path(tmp) / "b.tif",
+                                          resolucion=90.0)
+        self.assertEqual(grueso.resolucion_m, 90.0)
+        self.assertAlmostEqual(fino.filas / grueso.filas, 3.0, delta=0.4)

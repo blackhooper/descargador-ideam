@@ -379,6 +379,16 @@ EN = {
         "Terrain: Copernicus GLO-30 (ESA). Hydrographic zoning: IDEAM, 2025. The area depends on the elevation model and on "
         "the IGAC river line (1:100,000): it is an estimate, not an official figure.",
     "Usar la cuenca como área": "Use the basin as the study area",
+    "Opciones de cuenca": "Basin options",
+    "Registro: qué se descarga y de dónde": "Log: what is downloaded and from where",
+    "Altura del terreno": "Terrain height",
+    "Hundimientos corregidos": "Sinks fixed",
+    "Planicies con pendiente mínima": "Flats given a minimum slope",
+    "Por donde corre el agua": "Where the water runs",
+    "Cuenca (crece desde la desembocadura)": "Basin (grows from the river mouth)",
+    "se suma": "added",
+    "no se suma": "not added",
+    "No se pudo cargar el mapa (Leaflet). El cálculo sigue.": "The map (Leaflet) could not be loaded. The calculation goes on.",
     "Lleva {s} s. Puedes cerrar esta ventana: el cálculo sigue.": "{s} s so far. You can close this window: the calculation keeps going.",
     "Usar esta zona como área": "Use this as the study area",
     "Un río es una línea: el área será una franja de 100 m a cada lado. El buffer del panel suma las estaciones cercanas.":

@@ -12,7 +12,7 @@ import streamlit as st
 from streamlit_folium import st_folium
 from streamlit_searchbox import st_searchbox
 
-from modules import acceso, buscador_rios, cuerpos_agua, idioma, map_view
+from modules import acceso, buscador_rios, cuerpos_agua, idioma, map_view, proceso_mapa
 from modules.idioma import tr
 
 ss = st.session_state
@@ -140,6 +140,8 @@ def _lanzar_cuenca(clave, wkt):
     if t is None or t.estado == "error":
         avance = cuenca_rio.Avance()
         reg["avances"][clave] = avance
+        for vieja in list(reg["avances"])[:-6]:         # las imágenes del avance pesan: solo se guardan los últimos
+            reg["avances"].pop(vieja, None)
         t = reg["trabajos"].iniciar(
             clave, lambda: cuenca_rio.cuenca_completa(_wkt.loads(wkt), avance),
             lambda e: str(e) if isinstance(e, ErrorTerreno) else "No se pudo calcular la cuenca ahora. Inténtalo de nuevo "
@@ -147,23 +149,20 @@ def _lanzar_cuenca(clave, wkt):
     return t, reg["avances"].setdefault(clave, cuenca_rio.Avance())
 
 
-def _avance_de_la_cuenca(t, avance, elegido):
-    """Mientras el calculo corre: los pasos con su detalle (que se descarga y de donde), el tiempo y un mapa que va
-    mostrando la ventana de relieve, la desembocadura y la cuenca apenas existen. Vuelve a dibujar cada segundo."""
-    from shapely import wkt as _wkt
-    pasos, datos, segundos = avance.instantanea()
+def _avance_de_la_cuenca(t, avance, elegido, clave):
+    """Mientras el calculo corre: los pasos con su estado y el tiempo, y debajo el mapa del proceso (`proceso_mapa`),
+    que muestra sobre el mapa lo que el calculo hace de verdad: teselas, relieve, hundimientos, agua, cuenca creciendo.
+    Se vuelve a llamar cada segundo, pero el mapa solo recibe los eventos nuevos."""
+    pasos, _, segundos = avance.instantanea()
     marca = {"pendiente": "○", "activo": "✱", "hecho": "✓"}
     filas = []
     for p in pasos:
-        detalle = (f'<br><span class="y2k-hint">{escape(tr(p["detalle"]))}</span>' if p["estado"] == "activo" and p["detalle"] else "")
         tiempo = f' · {p["segundos"]:.0f} s' if p["estado"] != "pendiente" and p["segundos"] >= 1 else ""
-        filas.append(f'<div style="opacity:{1 if p["estado"] != "pendiente" else .55}">{marca[p["estado"]]} '
-                     f'<b>{escape(tr(p["titulo"]))}</b>{tiempo}{detalle}</div>')
-    st.html('<div>' + "".join(filas) + f'<p class="y2k-hint">{tr("Lleva {s} s. Puedes cerrar esta ventana: el cálculo sigue.", s=f"{segundos:.0f}")}</p></div>')
-    cuenca, ventana = datos.get("poligono"), datos.get("ventana")
-    st_folium(map_view.mapa_previa(elegido["geom"], cuenca, datos.get("desembocadura"), ventana),
-              key=f"rio_avance_mapa_{len(datos)}_{bool(cuenca)}_{round(sum(ventana), 4) if ventana else 0}", height=260,
-              use_container_width=True, returned_objects=[])
+        filas.append(f'<span style="opacity:{1 if p["estado"] != "pendiente" else .5};white-space:nowrap">{marca[p["estado"]]} '
+                     f'<b>{escape(tr(p["titulo"]))}</b>{tiempo}</span>')
+    st.html('<div style="display:flex;flex-wrap:wrap;gap:4px 14px">' + "".join(filas) + '</div>'
+            f'<p class="y2k-hint">{tr("Lleva {s} s. Puedes cerrar esta ventana: el cálculo sigue.", s=f"{segundos:.0f}")}</p>')
+    proceso_mapa.mostrar(avance, elegido["geom"], key=f"proceso_{clave}")
 
 
 def _decimal(x, n=1):
@@ -210,7 +209,7 @@ def _cuenca_del_rio_panel(elegido):
         return None
     t, avance = _lanzar_cuenca(clave, elegido["geom"].wkt)
     if t.estado == "cargando":
-        _avance_de_la_cuenca(t, avance, elegido)
+        _avance_de_la_cuenca(t, avance, elegido, clave)
         time.sleep(1)
         st.rerun(scope="fragment")
     if t.estado == "error":

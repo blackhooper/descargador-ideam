@@ -73,6 +73,17 @@ class Calculo(unittest.TestCase):
             self.assertGreater(r.cuenca.area_km2, 1.0)
             self.assertTrue(r.poligono_wgs84().contains(linea.interpolate(.5, normalized=True)))
 
+    def test_la_cuenca_completa_trae_las_revisiones_de_las_reglas(self):
+        with tempfile.TemporaryDirectory() as t:
+            dem = valle_con_afluente(Path(t) / "valle.tif")
+            linea = _linea_wgs84([(f, 30) for f in range(5, N - 2)])
+            from unittest import mock
+            with mock.patch.object(cuenca_rio, "zonificacion", side_effect=terreno.ErrorTerreno("sin red")):
+                d = cuenca_rio.cuenca_completa(linea, leer_dem=lambda bbox, destino: terreno.preparar_dem_propio(dem, destino, None),
+                                               carpeta=Path(t))
+            self.assertIn(d["nivel"], ("alta", "revisar", "baja"))
+            self.assertIn("Río completo", [x["regla"] for x in d["revisiones"]])
+
 
 class AvanceVisible(unittest.TestCase):
     def test_los_pasos_se_marcan_en_orden_y_al_repetir_uno_los_siguientes_vuelven_a_pendiente(self):

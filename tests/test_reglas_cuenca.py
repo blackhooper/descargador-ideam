@@ -31,10 +31,10 @@ class Reglas(unittest.TestCase):
         return {x.regla: x.estado for x in revs}
 
     def test_un_rio_bien_delimitado_pasa_las_reglas_1_a_3(self):
-        e = self.estados(rc.revisar(self.r))
+        e = self.estados(rc.revisar(self.r, self.linea))
         self.assertEqual(e["Río completo"], rc.PASA)
         self.assertEqual(e["Sin bordes cortados"], rc.PASA if not self.r.cuenca.cortada else rc.FALLA)
-        self.assertEqual(e["Desembocadura"], rc.AVISA)   # en el valle sintético el río sale por el borde del modelo
+        self.assertEqual(e["Desembocadura"], rc.PASA)
 
     def test_cobertura_baja_falla_y_media_avisa(self):
         import copy
@@ -63,6 +63,20 @@ class Reglas(unittest.TestCase):
                                      en_cuenca_km2=self.r.cuenca.area_km2, fraccion_cuenca=1.0, fraccion_subzona=1.0)
         self.assertEqual(rc.revisar_oficial(self.r, unidades=[u])[0].estado, rc.FALLA)
 
+    def test_desembocadura_lejos_del_extremo_avisa_y_mas_lejos_falla(self):
+        import copy
+        r = copy.copy(self.r)
+        r.cuenca = copy.copy(self.r.cuenca)
+        p = copy.copy(self.r.cuenca.punto)
+        p.y = p.y + 30 * 25          # 25 celdas aguas arriba del extremo bajo
+        r.cuenca.punto = p
+        self.assertEqual(rc.revisar_desembocadura(r, self.linea).estado, rc.AVISA)
+        antes, rc.DIST_DESEMBOCADURA_M = rc.DIST_DESEMBOCADURA_M, (100.0, 300.0)
+        try:
+            self.assertEqual(rc.revisar_desembocadura(r, self.linea).estado, rc.FALLA)
+        finally:
+            rc.DIST_DESEMBOCADURA_M = antes
+
     def test_nivel_global(self):
         P, A, F = (rc.Revision("x", e, "") for e in (rc.PASA, rc.AVISA, rc.FALLA))
         self.assertEqual(rc.nivel([P]), "alta")
@@ -70,7 +84,7 @@ class Reglas(unittest.TestCase):
         self.assertEqual(rc.nivel([P, A, F]), "baja")
 
     def test_proponer_ofrece_cuenca_y_subcuencas_que_suman_igual(self):
-        ops = {o.clave: o for o in rc.proponer(self.r)}
+        ops = {o.clave: o for o in rc.proponer(self.r, self.linea)}
         self.assertIn("hasta_desembocadura", ops)
         if "subcuencas" in ops:
             s = ops["subcuencas"].subcuencas

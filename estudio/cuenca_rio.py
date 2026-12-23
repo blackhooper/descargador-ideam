@@ -289,8 +289,11 @@ def cuenca_completa(geom_wgs84, avance: Avance | None = None, **kw) -> dict:
         zonas = [vars(u) for u in zonificacion(poligono)]
     except ErrorTerreno:
         zonas = None
+    from estudio import reglas_cuenca
+    revisiones = reglas_cuenca.revisar(r, geom_wgs84, [UnidadOficial(**z) for z in zonas] if zonas else None)
     avance.terminar()
-    return {"poligono": poligono.wkt, "area_km2": r.cuenca.area_km2, "elev_min": r.cuenca.elev_min,
+    return {"revisiones": [vars(x) for x in revisiones], "nivel": reglas_cuenca.nivel(revisiones),
+            "poligono": poligono.wkt, "area_km2": r.cuenca.area_km2, "elev_min": r.cuenca.elev_min,
             "elev_max": r.cuenca.elev_max, "desembocadura": r.desembocadura_wgs84, "cobertura": r.cobertura_cauce,
             "avisos": r.avisos, "zonas": zonas}
 

@@ -874,6 +874,16 @@ def _decimal(x, n=1):
     return texto if idioma.actual() == "en" else texto.replace(",", "X").replace(".", ",").replace("X", ".")
 
 
+def _revisiones_cuenca(revisiones, nivel):
+    """Que se vea qué revisó la herramienta de la cuenca y qué no pasó (reglas de `estudio/reglas_cuenca.py`)."""
+    titulo = {"alta": "Confianza alta: pasó todas las revisiones", "revisar": "Confianza media: revisa los avisos",
+              "baja": "Confianza baja: no uses esta cuenca sin revisarla"}[nivel]
+    marca = {"pasa": "✓", "avisa": "!", "falla": "✗"}
+    with st.expander(tr(titulo), expanded=nivel != "alta"):
+        for x in revisiones:
+            st.markdown(f'{marca[x["estado"]]} **{tr(x["regla"])}.** {tr(x["mensaje"])}')
+
+
 def _cuenca_del_rio_panel(elegido):
     """Bajo el mapa de un rio: boton para calcular su cuenca y, ya calculada, el area, a que zona hidrografica oficial
     pertenece y el boton para usarla como area. Devuelve el GeoDataFrame de la cuenca si se pidio usarla, o None."""
@@ -906,6 +916,7 @@ def _cuenca_del_rio_panel(elegido):
             f'{tr("elevación")} {_num(r["elev_min"])} – {_num(r["elev_max"])} m</p>')
     for aviso in r["avisos"]:
         st.warning(tr(aviso))
+    _revisiones_cuenca(r["revisiones"], r["nivel"])
     zonas = r["zonas"]
     if zonas is None:
         st.info(tr("No se pudo consultar la zonificación hidrográfica del IDEAM, pero la cuenca sí se calculó."))

@@ -305,6 +305,7 @@ EN = {
     "Primero acércate a tu zona": "Zoom in to your area first",
     "Subir un archivo": "Upload a file",
     "Buscar un río": "Search for a river",
+    "Cargando más resultados…": "Loading more results…",
     "Buscando en la hidrografía del IDEAM…": "Searching the IDEAM hydrography…",
     "El servicio del IDEAM no respondió del todo: puede faltar algún resultado. Vuelve a intentarlo.":
         "The IDEAM service did not fully respond: some results may be missing. Try again.",

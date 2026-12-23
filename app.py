@@ -724,6 +724,15 @@ def _buscar_rios(texto, tipos=None, exacto=False):
     return buscador_rios.buscar(texto, tipos, exacto)
 
 
+def _otras_capas(texto, tipos):
+    """Lagunas, cienagas y embalses (las capas lentas del IDEAM): si no responden, la busqueda sigue con lo que hay y
+    se avisa que quedo incompleta."""
+    try:
+        return _buscar_rios(texto, tipos)
+    except buscador_rios.ErrorBusqueda:
+        return [], False, True
+
+
 def _sugerencias(texto):
     """Opciones del buscador mientras se escribe: [(texto de la opcion, (nombre, tipo))]. La primera busca lo escrito
     tal cual (cubre lo que no este en el indice); las demas son nombres del indice, con su tipo."""
@@ -743,18 +752,37 @@ def dialogo_rio():
     if not elegida:
         return
     texto, tipo = elegida
+    # Lo escrito tal cual (tipo None) llega por etapas: primero los rios (lo que casi siempre se busca) y, debajo,
+    # «Cargando más resultados…» mientras llegan lagunas, cienagas y embalses, que son las capas lentas del IDEAM
+    clave = buscador_rios.normalizar(texto)
+    completos = ss.setdefault("_rio_completos", set())
+    por_etapas = tipo is None
+    cargando = por_etapas and clave not in completos
+    OTRAS = tuple(t for t in buscador_rios.TIPOS if t != "drenaje")
     try:
-        with st.spinner(tr("Buscando en la hidrografía del IDEAM…")):
-            candidatos, truncado, incompleta = _buscar_rios(texto, (tipo,) if tipo else None, bool(tipo))
+        if por_etapas:
+            with st.spinner(tr("Buscando en la hidrografía del IDEAM…")):
+                respuestas = [_buscar_rios(texto, ("drenaje",))]
+            if not cargando:   # ya llegaron las demas capas (estan en memoria): se suman
+                respuestas.append(_otras_capas(texto, OTRAS))
+            candidatos, truncado, incompleta = buscador_rios.unir(texto, *respuestas)
+        else:
+            with st.spinner(tr("Buscando en la hidrografía del IDEAM…")):
+                candidatos, truncado, incompleta = _buscar_rios(texto, (tipo,), True)
     except buscador_rios.ErrorBusqueda as e:
         st.error(str(e))
         return
     if incompleta:
         st.warning(tr("El servicio del IDEAM no respondió del todo: puede faltar algún resultado. Vuelve a intentarlo."))
-    if not candidatos:
+    if not candidatos and not cargando:
         st.info(tr("No hay ningún río, laguna, ciénaga ni embalse con ese nombre. Prueba con menos letras o sin «río» "
                    "ni «quebrada»."))
         return
+    if not candidatos:   # sin rios con ese nombre: se sigue con las demas capas
+        with st.spinner(tr("Cargando más resultados…")):
+            _otras_capas(texto, OTRAS)
+            completos.add(clave)
+        st.rerun(scope="fragment")
     if truncado:
         st.warning(tr("Hay muchas coincidencias: se muestran las {n} primeras. Escribe más del nombre para afinar.",
                       n=len(candidatos)))
@@ -782,6 +810,11 @@ def dialogo_rio():
         ss.excluidas = set()
         ss.rio_abierto = False
         st.rerun()
+    if cargando:
+        with st.spinner(tr("Cargando más resultados…")):
+            _otras_capas(texto, OTRAS)
+            completos.add(clave)
+        st.rerun(scope="fragment")
 
 
 def _buscador_de_lugares():

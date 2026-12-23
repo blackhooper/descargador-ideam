@@ -1,0 +1,106 @@
+"""Cuenca propia de un río (`estudio/cuenca_rio.py`) sobre un valle sintético. No usa la red."""
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+import numpy as np
+import rasterio
+from rasterio.transform import from_origin
+from shapely.geometry import LineString, Polygon
+from shapely.ops import transform as _transform
+from pyproj import Transformer
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from estudio import cuenca_rio, terreno  # noqa: E402
+from tests.test_estudio import N, X0, Y0, a_lonlat, valle_con_afluente  # noqa: E402
+
+
+def _linea_wgs84(celdas):
+    """Línea en WGS84 por el centro de las celdas [(fila, columna)] del valle de prueba."""
+    return LineString([a_lonlat(X0 + (c + .5) * 30, Y0 - (f + .5) * 30) for f, c in celdas])
+
+
+class Desembocadura(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.dem = valle_con_afluente(Path(self.tmp.name) / "valle.tif")
+        self.flujo = terreno.acondicionar(self.dem, robusto=True)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_la_desembocadura_es_el_extremo_de_aguas_abajo_sin_importar_el_orden_de_la_linea(self):
+        for celdas in ([(f, 30) for f in range(5, N - 2)], [(f, 30) for f in range(N - 3, 4, -1)]):
+            punto, _ = cuenca_rio.ubicar_desembocadura(self.flujo, _linea_wgs84(celdas))
+            self.assertGreaterEqual(punto.fila, N - 8)     # aguas abajo, no en la cabecera
+            self.assertEqual(punto.columna, 30)
+
+    def test_el_agua_que_pasa_al_rio_receptor_termina_el_recorrido(self):
+        # Cuatro celdas en fila (0 a 3): 0, 1 y 2 son del río (plano True) y la 3 es del receptor (acumulación 10 veces
+        # mayor). El recorrido debe terminar en la 2, sin pasar a la 3, aunque la 3 esté dentro de las celdas del río.
+        destino = np.array([1, 2, 3, -1])
+        plano = np.array([True, True, True, True])
+        acc = np.array([5.0, 6.0, 7.0, 70.0])
+        self.assertEqual(cuenca_rio._siguiente_del_rio(0, destino, plano, acc, 3.0), 1)
+        self.assertEqual(cuenca_rio._siguiente_del_rio(2, destino, plano, acc, 3.0), -1)
+        # un afluente que solo duplica la acumulación no corta el recorrido
+        acc2 = np.array([5.0, 6.0, 7.0, 14.0])
+        self.assertEqual(cuenca_rio._siguiente_del_rio(2, destino, plano, acc2, 3.0), 3)
+
+    def test_un_hueco_de_la_linea_no_es_el_final_del_rio(self):
+        # celdas 0 y 3 son del río y las intermedias no: el agua vuelve al río, así que el hueco se salta
+        destino = np.array([1, 2, 3, -1])
+        plano = np.array([True, False, False, True])
+        acc = np.array([5.0, 6.0, 7.0, 8.0])
+        self.assertEqual(cuenca_rio._siguiente_del_rio(0, destino, plano, acc, 3.0), 3)
+
+    def test_la_cuenca_cubre_el_rio(self):
+        cuenca = terreno.delinear(self.flujo, cuenca_rio.ubicar_desembocadura(
+            self.flujo, _linea_wgs84([(f, 30) for f in range(5, N - 2)]))[0])
+        self.assertGreater(cuenca.area_km2, 1.0)
+
+
+class Calculo(unittest.TestCase):
+    def test_calcular_con_un_modelo_propio_y_sin_red(self):
+        with tempfile.TemporaryDirectory() as t:
+            dem = valle_con_afluente(Path(t) / "valle.tif")
+            linea = _linea_wgs84([(f, 30) for f in range(5, N - 2)])
+            r = cuenca_rio.calcular(linea, leer_dem=lambda bbox, destino: terreno.preparar_dem_propio(dem, destino, None),
+                                    carpeta=Path(t))
+            self.assertGreater(r.cobertura_cauce, 0.8)
+            self.assertGreater(r.cuenca.area_km2, 1.0)
+            self.assertTrue(r.poligono_wgs84().contains(linea.interpolate(.5, normalized=True)))
+
+
+class Zonificacion(unittest.TestCase):
+    def test_reparte_la_cuenca_entre_subzonas(self):
+        cuenca = Polygon([(-74.0, 4.0), (-73.9, 4.0), (-73.9, 4.1), (-74.0, 4.1)])
+        izq = Polygon([(-74.1, 3.9), (-73.95, 3.9), (-73.95, 4.2), (-74.1, 4.2)])
+
+        class Resp:
+            def raise_for_status(self): pass
+            def json(self_):
+                def f(cod, geom):
+                    return {"properties": {"cod_ah": 2, "cod_zh": 21, "cod_szh": cod, "nom_ah": "Magdalena Cauca",
+                                           "nombre_zh": "Alto Magdalena", "nombre_szh": f"Sub {cod}", "area_ha": 1000.0},
+                            "geometry": geom.__geo_interface__}
+                return {"features": [f(1, izq), f(2, Polygon([(-73.95, 3.9), (-73.8, 3.9), (-73.8, 4.2), (-73.95, 4.2)]))]}
+
+        u = cuenca_rio.zonificacion(cuenca, post=lambda *a, **k: Resp())
+        self.assertEqual([x.cod_szh for x in u], [1, 2])
+        self.assertAlmostEqual(u[0].fraccion_cuenca, 0.5, places=2)
+        self.assertAlmostEqual(sum(x.fraccion_cuenca for x in u), 1.0, places=2)
+
+    def test_servicio_caido_da_error_para_la_persona(self):
+        import requests
+
+        def cae(*a, **k):
+            raise requests.ConnectionError()
+        with self.assertRaises(terreno.ErrorTerreno):
+            cuenca_rio.zonificacion(Polygon([(-74, 4), (-73.9, 4), (-73.9, 4.1)]), post=cae)
+
+
+if __name__ == "__main__":
+    unittest.main()

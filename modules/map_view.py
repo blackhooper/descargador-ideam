@@ -186,7 +186,12 @@ def mapa_previa(geom):
     folium.TileLayer(tiles=esri.format("World_Imagery"), attr=ATRIB_ESRI_SATELITE).add_to(m)
     folium.TileLayer(tiles=esri.format("Reference/World_Boundaries_and_Places"), attr=ATRIB_ESRI_NOMBRES,
                      max_native_zoom=19).add_to(m)
-    folium.GeoJson(geom.__geo_interface__, style_function=lambda _: {"color": "#2f9bff", "weight": 4, "fillOpacity": .35},
+    # Un rio real mezcla lineas (cauce sencillo) y poligonos (cauce doble): es una GeometryCollection, que folium no sabe
+    # medir (KeyError: 'coordinates'). Se parte en sus piezas simples, una entidad cada una
+    partes = [g for g in getattr(geom, "geoms", [geom]) for g in getattr(g, "geoms", [g])]
+    folium.GeoJson({"type": "FeatureCollection",
+                    "features": [{"type": "Feature", "properties": {}, "geometry": g.__geo_interface__} for g in partes]},
+                   style_function=lambda _: {"color": "#2f9bff", "weight": 4, "fillOpacity": .35},
                    interactive=False).add_to(m)
     m.fit_bounds([[miny, minx], [maxy, maxx]], padding=(20, 20), max_zoom=15)
     return m

@@ -30,3 +30,13 @@ def test_muchas_estaciones_se_agrupan_y_la_elegida_queda_fuera():
     assert len(capa._children) == 3                          # el agrupador, el aro de la elegida y su pin
     assert grupo.options["disable_clustering_at_zoom" if "disable_clustering_at_zoom" in grupo.options
                          else "disableClusteringAtZoom"] == map_view.ZOOM_SIN_GRUPOS
+
+
+def test_la_vista_previa_de_un_rio_con_lineas_y_poligonos_no_revienta():
+    """Los rios reales mezclan cauce sencillo (linea) y doble (poligono): GeometryCollection (KeyError en folium)."""
+    from shapely.geometry import GeometryCollection, LineString, Polygon
+    geom = GeometryCollection([LineString([(-74, 4), (-74, 4.1)]),
+                               Polygon([(-74, 4.1), (-74.01, 4.2), (-73.99, 4.2)])])
+    mapa = map_view.mapa_previa(geom)
+    (sw, ne) = mapa.get_bounds()
+    assert sw[0] <= 4 and ne[0] >= 4.2

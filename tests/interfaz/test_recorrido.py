@@ -123,9 +123,12 @@ def test_buscar_un_rio_por_nombre_lo_deja_como_area(pagina):
     pagina.locator('[data-y2k-menu="dibujo"]:visible').click()
     pagina.locator("[data-y2k-buscar-rio]:visible").first.click()
     dialogo = pagina.locator('[data-testid="stDialog"]')
-    caja = dialogo.get_by_role("textbox")
-    caja.fill("teusaca")           # sin tilde: igual lo encuentra
-    caja.press("Enter")
+    # el buscador sugiere mientras se escribe (vive en un iframe): «teusa», sin tilde, ya ofrece el Río Teusacá
+    marco = dialogo.frame_locator("iframe").first
+    caja = marco.get_by_role("combobox")
+    caja.click()
+    caja.press_sequentially("teusa", delay=60)
+    marco.get_by_text("Río Teusacá · Río o quebrada").first.click(timeout=20000)
     dialogo.get_by_text("Río Teusacá").first.wait_for(timeout=30000)
     assert "km" in dialogo.inner_text()
     dialogo.locator(".st-key-usar_rio button").click()

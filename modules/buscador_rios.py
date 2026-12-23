@@ -9,9 +9,13 @@ El servicio no ignora las tildes ni las mayusculas, asi que la consulta usa «_�
 vocales y la comparacion fina se hace aqui, sobre el texto sin tildes. Los tramos con el mismo nombre se agrupan en
 candidatos por cercania: «Rio Negro» o «Quebrada La Honda» existen en muchas partes del pais.
 """
+import csv
+import os
 import re
 import time
 import unicodedata
+from concurrent.futures import ThreadPoolExecutor
+from functools import lru_cache
 
 import geopandas as gpd
 import requests
@@ -27,6 +31,9 @@ URL = "https://dhime.ideam.gov.co/server/rest/services/Cartografia_Basica/Hidrog
 CAPAS = {0: "drenaje", 1: "drenaje", 2: "cienaga", 3: "embalse", 4: "laguna"}
 TIPOS = {"drenaje": "Río o quebrada", "cienaga": "Ciénaga", "embalse": "Embalse", "laguna": "Laguna"}
 MIN_LETRAS = 3
+RUTA_INDICE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data", "nombres_hidrografia.csv")
+MAX_SUGERENCIAS = 8
+PLAZO_S = (5, 20)               # (conectar, leer) por consulta: un servicio colgado no deja la busqueda esperando minutos
 MAX_PAGINAS = 5                 # el servicio da hasta 1.000 por consulta; con mas coincidencias se avisa y se pide afinar
 MAX_CANDIDATOS = 25
 SEPARACION_GRADOS = 0.003       # ~300 m: tramos del mismo nombre mas cerca que esto son el mismo cuerpo de agua
@@ -73,7 +80,7 @@ def _consultar(capa, where):
                   "maxAllowableOffset": SIMPLIFICAR, "resultOffset": desplazo, "orderByFields": "objectid", "f": "geojson"}
         for intento in range(2):
             try:
-                r = requests.get(f"{URL}/{capa}/query", params=params, timeout=30)
+                r = requests.get(f"{URL}/{capa}/query", params=params, timeout=PLAZO_S)
                 r.raise_for_status()
                 datos = r.json()
                 if "error" in datos:
@@ -148,24 +155,78 @@ def candidatos(texto, entidades):
     return salida[:MAX_CANDIDATOS]
 
 
-def buscar(texto):
-    """Busca por nombre. Devuelve (candidatos, truncado). `truncado`: hay mas coincidencias de las que se trajeron.
-    Lanza ErrorBusqueda con un mensaje para el usuario si no hay red o el servicio falla."""
+@lru_cache(maxsize=1)
+def indice():
+    """Nombres de la hidrografia del IDEAM [(nombre sin tildes, nombre, tipo)], para sugerir mientras se escribe sin
+    consultar al servicio (`data/nombres_hidrografia.csv`: los nombres distintos de cada capa, una sola vez). Sin el
+    archivo, queda vacio y el buscador sigue funcionando sin sugerencias."""
+    try:
+        with open(RUTA_INDICE, encoding="utf-8", newline="") as f:
+            return tuple((normalizar(r["nombre"]), r["nombre"], r["tipo"]) for r in csv.DictReader(f))
+    except OSError:
+        return ()
+
+
+def sugerir(texto, n=MAX_SUGERENCIAS):
+    """Hasta `n` nombres del indice que encajan con lo escrito hasta ahora, [(nombre, tipo)]. Cada palabra escrita debe
+    estar en el nombre; van antes los que empiezan igual, luego los que tienen una palabra que empieza asi y al final
+    los que solo la contienen (los mas cortos primero: «Rio Bogota» antes que «Quebrada Bogotacito»)."""
+    buscadas = palabras(texto)
+    if sum(len(p) for p in buscadas) < 2:
+        return []
+    completo = " ".join(buscadas)
+    puntuados = []
+    for norm, nombre, tipo in indice():
+        if not all(p in norm for p in buscadas):
+            continue
+        pal = norm.split()
+        if norm == completo or norm.replace("rio ", "", 1) == completo:
+            nivel = 0
+        elif norm.startswith(completo) or all(any(w.startswith(p) for w in pal) for p in buscadas):
+            nivel = 1
+        else:
+            nivel = 2
+        puntuados.append((nivel, len(norm), nombre, tipo))
+    puntuados.sort()
+    return [(nombre, tipo) for _, _, nombre, tipo in puntuados[:n]]
+
+
+def buscar(texto, tipos=None, exacto=False):
+    """Busca por nombre. Devuelve (candidatos, truncado, incompleta). `truncado`: hay mas coincidencias de las que se
+    trajeron. `incompleta`: alguna capa no respondio, asi que faltan lagunas, cienagas, embalses o rios.
+    Las capas se consultan a la vez (el servicio tarda unos 3 s por consulta: en fila eran 15 s o mas). `tipos`: solo
+    las capas de esos tipos (el indice ya dice de que tipo es un nombre, y asi no se espera a las capas que se cuelgan).
+    `exacto`: solo los que se llaman igual que `texto`, no los que lo contienen. Lanza ErrorBusqueda con un mensaje para el usuario si ninguna capa responde."""
     where = clausula_where(texto)
     if where is None:
         raise ErrorBusqueda(tr("Escribe al menos {n} letras del nombre.", n=MIN_LETRAS))
-    entidades, truncado = [], False
-    try:
-        for capa, tipo in CAPAS.items():
-            hallados, corto = _consultar(capa, where)
-            truncado = truncado or corto
-            for f in hallados:
-                nombre = (f.get("properties") or {}).get("nombre_geografico")
-                if nombre and f.get("geometry"):
-                    entidades.append((tipo, str(nombre).strip(), shape(f["geometry"])))
-    except (requests.RequestException, ValueError):
+
+    def una(capa):
+        try:
+            return _consultar(capa, where)
+        except (requests.RequestException, ValueError):
+            return None
+
+    capas = [c for c, t in CAPAS.items() if tipos is None or t in tipos]
+    with ThreadPoolExecutor(max_workers=len(capas)) as pool:
+        respuestas = list(pool.map(una, capas))
+    if all(r is None for r in respuestas):
         raise ErrorBusqueda(tr("No se pudo consultar la hidrografía del IDEAM. Revisa la conexión e inténtalo de nuevo."))
-    return candidatos(texto, entidades), truncado
+    entidades, truncado = [], False
+    for capa, respuesta in zip(capas, respuestas):
+        tipo = CAPAS[capa]
+        if respuesta is None:
+            continue
+        hallados, corto = respuesta
+        truncado = truncado or corto
+        for f in hallados:
+            nombre = (f.get("properties") or {}).get("nombre_geografico")
+            if nombre and f.get("geometry"):
+                entidades.append((tipo, str(nombre).strip(), shape(f["geometry"])))
+    cands = candidatos(texto, entidades)
+    if exacto:
+        cands = [c for c in cands if c["norm"] == normalizar(texto)]
+    return cands, truncado, any(r is None for r in respuestas)
 
 
 def etiqueta(c):

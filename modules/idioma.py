@@ -305,11 +305,16 @@ EN = {
     "Primero acércate a tu zona": "Zoom in to your area first",
     "Subir un archivo": "Upload a file",
     "Buscar un río": "Search for a river",
+    "Buscando en la hidrografía del IDEAM…": "Searching the IDEAM hydrography…",
+    "El servicio del IDEAM no respondió del todo: puede faltar algún resultado. Vuelve a intentarlo.":
+        "The IDEAM service did not fully respond: some results may be missing. Try again.",
     "Mapa: Esri, Maxar, Earthstar Geographics, HERE, Garmin y OpenStreetMap.": "Map: Esri, Maxar, Earthstar Geographics, HERE, Garmin and OpenStreetMap.",
     "Por su nombre: ríos, lagunas, ciénagas y embalses": "By name: rivers, lakes, marshes and reservoirs",
     "Buscar un río, laguna o embalse": "Search for a river, lake or reservoir",
     "Nombre del río, laguna, ciénaga o embalse": "Name of the river, lake, marsh or reservoir",
-    "Escribe el nombre y pulsa Enter. Ej.: Teusacá, Bogotá, Tota": "Type the name and press Enter. E.g. Teusacá, Bogotá, Tota",
+    "Empieza a escribir el nombre y elige una opción. Ej.: Teusacá, Bogotá, Tota":
+        "Start typing the name and pick an option. E.g. Teusacá, Bogotá, Tota",
+    "Buscar «{nombre}»": "Search “{nombre}”",
     "Escribe al menos {n} letras del nombre.": "Type at least {n} letters of the name.",
     "No se pudo consultar la hidrografía del IDEAM. Revisa la conexión e inténtalo de nuevo.":
         "The IDEAM hydrography service could not be reached. Check your connection and try again.",

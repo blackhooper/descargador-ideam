@@ -92,6 +92,22 @@ class Reglas(unittest.TestCase):
         self.assertIn("Se sumó la cuenca de Río Totuí", rv.mensaje)
         self.assertIn("Sin sumar por falta de evidencia: Quebrada Y", rv.mensaje)
 
+    def test_tramo_plano_se_explica_en_el_mensaje(self):
+        import copy
+        r = copy.copy(self.r)
+        r.cuenca = copy.copy(self.r.cuenca)
+        p = copy.copy(self.r.cuenca.punto)
+        p.y = p.y + 30 * 25
+        p.fila = p.fila - 25
+        r.cuenca.punto = p
+        d0, s0 = rc.PLANO_MAX_DESNIVEL_M, rc.PLANO_MAX_PENDIENTE
+        try:
+            self.assertNotIn("casi plano", rc.revisar_desembocadura(r, self.linea).mensaje)    # 3 % de pendiente: no es plano
+            rc.PLANO_MAX_DESNIVEL_M, rc.PLANO_MAX_PENDIENTE = 100.0, 0.5
+            self.assertIn("casi plano", rc.revisar_desembocadura(r, self.linea).mensaje)
+        finally:
+            rc.PLANO_MAX_DESNIVEL_M, rc.PLANO_MAX_PENDIENTE = d0, s0
+
     def test_nivel_global(self):
         P, A, F = (rc.Revision("x", e, "") for e in (rc.PASA, rc.AVISA, rc.FALLA))
         self.assertEqual(rc.nivel([P]), "alta")

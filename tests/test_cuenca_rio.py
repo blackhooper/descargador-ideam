@@ -95,6 +95,19 @@ class Calculo(unittest.TestCase):
             self.assertEqual(d["afluentes"], [])
             self.assertEqual(d["area_km2"], d["area_base_km2"])
 
+    def test_un_trazo_incompleto_baja_la_confianza_y_dice_por_que(self):
+        with tempfile.TemporaryDirectory() as t:
+            dem = valle_con_afluente(Path(t) / "valle.tif")
+            linea = _linea_wgs84([(f, 30) for f in range(5, N - 2)])
+            from unittest import mock
+            with mock.patch.object(cuenca_rio, "zonificacion", side_effect=terreno.ErrorTerreno("sin red")), \
+                    mock.patch.object(cuenca_rio, "lineas_igac", return_value=[]):
+                d = cuenca_rio.cuenca_completa(linea, trazo_incompleto=True, carpeta=Path(t),
+                                               leer_dem=lambda bbox, destino: terreno.preparar_dem_propio(dem, destino, None))
+            rev = {x["regla"]: x for x in d["revisiones"]}
+            self.assertEqual(rev["Trazo del río"]["estado"], "avisa")
+            self.assertIn(d["nivel"], ("revisar", "baja"))
+
     def test_opciones_a_b_c(self):
         from shapely.geometry import box
         from estudio import reglas_cuenca as rc

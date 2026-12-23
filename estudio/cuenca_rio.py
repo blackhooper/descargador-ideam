@@ -497,7 +497,8 @@ def calcular(geom_wgs84, leer_dem=terreno.leer_copernicus, carpeta: Path | None 
     return CuencaDeRio(cuenca, (lon, lat), bbox, dem, flujo, cobertura, ampliaciones, avisos)
 
 
-def cuenca_completa(geom_wgs84, avance: Avance | None = None, fin_wgs84: tuple | None = None, **kw) -> dict:
+def cuenca_completa(geom_wgs84, avance: Avance | None = None, fin_wgs84: tuple | None = None,
+                    trazo_incompleto: bool = False, **kw) -> dict:
     """Cuenca propia del río y su zonificación oficial, como datos simples (cabe en una caché o en un trabajo). Si el
     servicio de zonificación falla, `zonas` queda en None y la cuenca se muestra igual."""
     avance = avance or Avance()
@@ -547,6 +548,11 @@ def cuenca_completa(geom_wgs84, avance: Avance | None = None, fin_wgs84: tuple |
             f"El cierre quedaba lejos del final del río dibujado. Con el cauce "
             f"dibujado hundido en el relieve hasta {quemado['receptor'] or 'su final'} el cierre llega a su desembocadura "
             f"y la cuenca da {quemado['area_km2']:.0f} km² (opción aparte, estimada)."))
+    if trazo_incompleto:
+        revisiones.append(reglas_cuenca.Revision(
+            "Trazo del río", reglas_cuenca.AVISA,
+            "La búsqueda del río no llegó completa (el servicio del IDEAM no respondió en alguna capa): el trazo puede estar "
+            "cortado y la cuenca ser la de un trozo. Vuelva a buscar el río y a calcular su cuenca."))
     avance.terminar()
     return {"revisiones": [vars(x) for x in revisiones], "nivel": reglas_cuenca.nivel(revisiones),
             "poligono": poligono.wkt, "area_km2": area, "poligono_base": poligono_base.wkt,

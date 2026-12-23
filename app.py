@@ -9,6 +9,7 @@ import pandas as pd
 from html import escape
 import streamlit as st
 from streamlit_folium import st_folium
+from streamlit_searchbox import st_searchbox
 
 from modules import (buscador_rios, escaner, estilo, geo_input, geo_utils, map_view, ideam_catalog, ideam_parameters,
                      ideam_downloader, idioma, logica, mapa_huecos, tabla_consolidada, panel_estadisticas, terreno, acceso, herramientas, guion,
@@ -718,23 +719,38 @@ def dialogo_subida():
 
 
 @st.cache_data(ttl=3600, show_spinner=False)
-def _buscar_rios(texto):
+def _buscar_rios(texto, tipos=None, exacto=False):
     """Busqueda por nombre en la hidrografia del IDEAM (una hora en memoria: repetir la busqueda no vuelve a pedirla)."""
-    return buscador_rios.buscar(texto)
+    return buscador_rios.buscar(texto, tipos, exacto)
+
+
+def _sugerencias(texto):
+    """Opciones del buscador mientras se escribe: [(texto de la opcion, (nombre, tipo))]. La primera busca lo escrito
+    tal cual (cubre lo que no este en el indice); las demas son nombres del indice, con su tipo."""
+    texto = (texto or "").strip()
+    if len(texto) < 2:
+        return []
+    literal = [(tr("Buscar «{nombre}»", nombre=texto), (texto, None))]
+    return literal + [(f"{n} · {tr(buscador_rios.TIPOS[t])}", (n, t)) for n, t in buscador_rios.sugerir(texto)]
 
 
 @st.dialog(tr("Buscar un río, laguna o embalse"), width="medium", on_dismiss=_cerrar_rio)
 def dialogo_rio():
-    st.html('<p class="y2k-hint">' + tr("Escribe el nombre y pulsa Enter. Ej.: Teusacá, Bogotá, Tota") + '</p>')
-    texto = st.text_input(tr("Nombre del río, laguna, ciénaga o embalse"), key=f"rio_texto_{ss.version_rio}",
-                          label_visibility="collapsed", icon=":material/search:")
-    if not texto.strip():
+    st.html('<p class="y2k-hint">' + tr("Empieza a escribir el nombre y elige una opción. Ej.: Teusacá, Bogotá, Tota") + '</p>')
+    # opciones a cada letra (sin tocar el IDEAM: salen del indice local); al elegir una se trae su geometria
+    elegida = st_searchbox(_sugerencias, placeholder=tr("Nombre del río, laguna, ciénaga o embalse"),
+                           key=f"rio_texto_{ss.version_rio}", rerun_scope="fragment", debounce=120)
+    if not elegida:
         return
+    texto, tipo = elegida
     try:
-        candidatos, truncado = _buscar_rios(texto)
+        with st.spinner(tr("Buscando en la hidrografía del IDEAM…")):
+            candidatos, truncado, incompleta = _buscar_rios(texto, (tipo,) if tipo else None, bool(tipo))
     except buscador_rios.ErrorBusqueda as e:
         st.error(str(e))
         return
+    if incompleta:
+        st.warning(tr("El servicio del IDEAM no respondió del todo: puede faltar algún resultado. Vuelve a intentarlo."))
     if not candidatos:
         st.info(tr("No hay ningún río, laguna, ciénaga ni embalse con ese nombre. Prueba con menos letras o sin «río» "
                    "ni «quebrada»."))
@@ -746,10 +762,10 @@ def dialogo_rio():
     elegido = candidatos[0]
     if len(candidatos) > 1:
         elegido = st.selectbox(tr("Hay {n} coincidencias: elige la que buscas", n=len(candidatos)), candidatos,
-                               format_func=buscador_rios.etiqueta, key=f"rio_sel_{ss.version_rio}_{hash(texto.strip().lower())}")
+                               format_func=buscador_rios.etiqueta, key=f"rio_sel_{ss.version_rio}_{buscador_rios.normalizar(texto)}")
     else:
         st.html(f'<p class="y2k-hint"><b>{escape(buscador_rios.etiqueta(elegido))}</b></p>')
-    st_folium(map_view.mapa_previa(elegido["geom"]), key=f"rio_mapa_{ss.version_rio}_{id(elegido['geom'])}", height=260,
+    st_folium(map_view.mapa_previa(elegido["geom"]), key=f"rio_mapa_{ss.version_rio}_{buscador_rios.normalizar(elegido['nombre'])}_{elegido['centro'][0]:.4f}_{elegido['centro'][1]:.4f}", height=260,
               use_container_width=True, returned_objects=[])
     st.html('<p class="y2k-hint">' + (tr("Un río es una línea: el área será una franja de 100 m a cada lado. El buffer "
                                           "del panel suma las estaciones cercanas.") if elegido["es_linea"] else "")

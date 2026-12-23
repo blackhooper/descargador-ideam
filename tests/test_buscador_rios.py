@@ -80,8 +80,8 @@ def test_buscar_junta_las_capas_y_avisa_si_el_servicio_cae(monkeypatch):
         return ([{"properties": {"nombre_geografico": nombre}, "geometry": geo}] if nombre else []), False
 
     monkeypatch.setattr(b, "_consultar", falso)
-    cands, truncado = b.buscar("Teusacá")
-    assert sorted(llamadas) == sorted(b.CAPAS) and not truncado
+    cands, truncado, incompleta = b.buscar("Teusacá")
+    assert sorted(llamadas) == sorted(b.CAPAS) and not truncado and not incompleta
     assert {c["tipo"] for c in cands} == {"drenaje", "laguna"}
 
     def caido(capa, where):
@@ -90,3 +90,71 @@ def test_buscar_junta_las_capas_y_avisa_si_el_servicio_cae(monkeypatch):
     monkeypatch.setattr(b, "_consultar", caido)
     with pytest.raises(b.ErrorBusqueda):
         b.buscar("Teusacá")
+
+
+def test_si_una_capa_cae_se_avisa_que_la_busqueda_quedo_incompleta(monkeypatch):
+    def falso(capa, where):
+        if capa == 4:
+            raise b.requests.Timeout("colgada")
+        geo = {"type": "LineString", "coordinates": [[-74, 4], [-74, 4.1]]}
+        return ([{"properties": {"nombre_geografico": "Río Teusacá"}, "geometry": geo}] if capa == 0 else []), False
+
+    monkeypatch.setattr(b, "_consultar", falso)
+    cands, _, incompleta = b.buscar("Teusacá")
+    assert incompleta and [c["nombre"] for c in cands] == ["Río Teusacá"]
+
+
+def test_las_capas_se_consultan_a_la_vez(monkeypatch):
+    import threading
+    import time
+    en_vuelo, pico, cerrojo = [0], [0], threading.Lock()
+
+    def lento(capa, where):
+        with cerrojo:
+            en_vuelo[0] += 1
+            pico[0] = max(pico[0], en_vuelo[0])
+        time.sleep(.15)
+        with cerrojo:
+            en_vuelo[0] -= 1
+        return [], False
+
+    monkeypatch.setattr(b, "_consultar", lento)
+    inicio = time.time()
+    assert b.buscar("Teusacá")[0] == []
+    assert pico[0] == len(b.CAPAS) and time.time() - inicio < .15 * len(b.CAPAS) * .7
+
+
+def test_el_indice_trae_los_nombres_de_las_cuatro_clases():
+    tipos = {t for _, _, t in b.indice()}
+    assert tipos == set(b.TIPOS) and len(b.indice()) > 30000
+
+
+def test_sugerir_ignora_tildes_y_pone_primero_el_nombre_igual():
+    assert b.sugerir("teusaca")[0] == ("Río Teusacá", "drenaje")
+    assert b.sugerir("rio bog")[0] == ("Río Bogotá", "drenaje")        # empieza a escribir: ya sale
+    assert ("Laguna de Tota", "laguna") in b.sugerir("tota")
+    assert b.sugerir("t") == [] and b.sugerir("") == [] and len(b.sugerir("negro")) <= b.MAX_SUGERENCIAS
+
+
+def test_sugerir_sin_el_archivo_no_falla(monkeypatch):
+    monkeypatch.setattr(b, "RUTA_INDICE", "/no/existe.csv")
+    b.indice.cache_clear()
+    try:
+        assert b.sugerir("teusaca") == []
+    finally:
+        b.indice.cache_clear()
+
+
+def test_buscar_con_tipo_solo_consulta_esas_capas_y_con_exacto_descarta_parecidos(monkeypatch):
+    llamadas = []
+
+    def falso(capa, where):
+        llamadas.append(capa)
+        geo = {"type": "LineString", "coordinates": [[-74, 4], [-74, 4.1]]}
+        return [{"properties": {"nombre_geografico": n}, "geometry": geo}
+                for n in ("Río Negro", "Quebrada Negro Grande")], False
+
+    monkeypatch.setattr(b, "_consultar", falso)
+    cands, _, _ = b.buscar("Río Negro", ("drenaje",), exacto=True)
+    assert sorted(llamadas) == [0, 1]
+    assert {c["nombre"] for c in cands} == {"Río Negro"}

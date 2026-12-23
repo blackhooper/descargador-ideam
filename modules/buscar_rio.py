@@ -182,6 +182,17 @@ def _revisiones_cuenca(revisiones, nivel):
             st.markdown(f'{marca[x["estado"]]} **{tr(x["regla"])}.** {tr(x["mensaje"])}')
 
 
+def _elegir_opcion(opciones, clave):
+    """Si hay más de una forma razonable de la cuenca (A es la más probable), deja elegir y devuelve la elegida."""
+    if len(opciones) < 2:
+        return opciones[0] if opciones else None
+    etiquetas = {o["clave"]: f'{o["clave"]}. {tr(o["titulo"])} · {_decimal(o["area_km2"], 1)} km²' for o in opciones}
+    por_clave = {o["clave"]: o for o in opciones}
+    k = st.radio(tr("Opciones de cuenca"), list(etiquetas), format_func=etiquetas.get, key=f"opcion_cuenca_{clave}")
+    st.html(f'<p class="y2k-hint">{escape(tr(por_clave[k]["detalle"]))}</p>')
+    return por_clave[k]
+
+
 def _cuenca_del_rio_panel(elegido):
     """Bajo el mapa de un rio: boton para calcular su cuenca y, ya calculada, el area, a que zona hidrografica oficial
     pertenece y el boton para usarla como area. Devuelve (GeoDataFrame de la cuenca, desembocadura) si se pidio usarla,
@@ -208,10 +219,12 @@ def _cuenca_del_rio_panel(elegido):
             st.rerun(scope="fragment")
         return None
     r = t.resultado
-    cuenca = _wkt.loads(r["poligono"])
-    st_folium(map_view.mapa_previa(elegido["geom"], cuenca, r["desembocadura"]), key=f"rio_cuenca_mapa_{clave}",
+    opcion = _elegir_opcion(r.get("opciones") or [], clave)
+    cuenca = _wkt.loads(opcion["poligono"] if opcion else r["poligono"])
+    area_km2 = opcion["area_km2"] if opcion else r["area_km2"]
+    st_folium(map_view.mapa_previa(elegido["geom"], cuenca, r["desembocadura"]), key=f"rio_cuenca_mapa_{clave}_{opcion['clave'] if opcion else 0}",
               height=300, use_container_width=True, returned_objects=[])
-    st.html(f'<p class="y2k-hint"><b>{tr("Cuenca propia del río")}:</b> {_decimal(r["area_km2"], 1)} km² · '
+    st.html(f'<p class="y2k-hint"><b>{tr("Cuenca propia del río")}:</b> {_decimal(area_km2, 1)} km² · '
             f'{tr("elevación")} {_num(r["elev_min"])} – {_num(r["elev_max"])} m</p>')
     for aviso in r["avisos"]:
         st.warning(tr(aviso))

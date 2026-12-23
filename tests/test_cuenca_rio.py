@@ -87,6 +87,21 @@ class Calculo(unittest.TestCase):
             self.assertEqual(d["afluentes"], [])
             self.assertEqual(d["area_km2"], d["area_base_km2"])
 
+    def test_opciones_a_b_c(self):
+        from shapely.geometry import box
+        from estudio import reglas_cuenca as rc
+        base, bloque, dudoso = box(0, 0, 1, 1), box(1, 0, 2, 1), box(2, 0, 3, 1)
+
+        def af(nombre, poly, clara):
+            c = terreno.Cuenca(poly, None, None, 1.0, 1, 0, 0, False, [])
+            return rc.Afluente(nombre, 5.0, .8, 1.0, c, clara, "x")
+        sin = cuenca_rio._opciones(base, 100.0, base, 100.0, [])
+        self.assertEqual([o["clave"] for o in sin], ["A"])
+        todo = cuenca_rio._opciones(base, 100.0, base.union(bloque), 110.0, [af("Totuí", bloque, True), af("Q", dudoso, False)])
+        self.assertEqual([o["clave"] for o in todo], ["A", "B", "C"])
+        self.assertEqual([o["area_km2"] for o in todo], [110.0, 100.0, 111.0])
+        self.assertIn("Totuí", todo[0]["detalle"])
+
     def test_lineas_igac_reintenta_y_devuelve_none_si_el_servicio_no_responde(self):
         import requests
         from unittest import mock

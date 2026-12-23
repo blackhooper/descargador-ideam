@@ -327,6 +327,7 @@ def cuenca_completa(geom_wgs84, avance: Avance | None = None, **kw) -> dict:
         if a.clara:
             poligono = poligono.union(gpd.GeoSeries([a.cuenca.poligono], crs=CRS_TRABAJO).to_crs(CRS_GEOGRAFICO).iloc[0])
             area += a.area_km2
+    opciones = _opciones(poligono_base, r.cuenca.area_km2, poligono, area, afluentes)
     avance.paso("zonificacion", "Pregunta al servicio de mapas del IDEAM (dhime.ideam.gov.co, Zonificación Hidrográfica "
                                 "2025) qué área, zona y subzona toca la cuenca.")
     try:
@@ -338,13 +339,34 @@ def cuenca_completa(geom_wgs84, avance: Avance | None = None, **kw) -> dict:
     avance.terminar()
     return {"revisiones": [vars(x) for x in revisiones], "nivel": reglas_cuenca.nivel(revisiones),
             "poligono": poligono.wkt, "area_km2": area, "poligono_base": poligono_base.wkt,
-            "area_base_km2": r.cuenca.area_km2,
+            "area_base_km2": r.cuenca.area_km2, "opciones": opciones,
             "afluentes": None if afluentes is None else [
                 {"nombre": a.nombre, "longitud_km": a.longitud_km, "area_km2": a.area_km2, "clara": a.clara,
                  "motivo": a.motivo, "poligono": None if a.cuenca is None else gpd.GeoSeries(
                      [a.cuenca.poligono], crs=CRS_TRABAJO).to_crs(CRS_GEOGRAFICO).iloc[0].wkt} for a in afluentes], "elev_min": r.cuenca.elev_min,
             "elev_max": r.cuenca.elev_max, "desembocadura": r.desembocadura_wgs84, "cobertura": r.cobertura_cauce,
             "avisos": r.avisos, "zonas": zonas}
+
+
+def _opciones(poligono_base, area_base, poligono, area, afluentes) -> list[dict]:
+    """Opciones para elegir (A siempre es la más probable): A la cuenca con lo que tiene evidencia clara; B solo el río
+    (sin los afluentes sumados), si se sumó alguno; C además con los afluentes dudosos que se pudieron delimitar."""
+    sumados = [a for a in afluentes or [] if a.clara]
+    dudosos = [a for a in afluentes or [] if not a.clara and a.cuenca is not None]
+    nombres = lambda lista: ", ".join(a.nombre for a in lista)
+    opciones = [{"clave": "A", "titulo": "Más probable", "poligono": poligono.wkt, "area_km2": area,
+                 "detalle": ("Cuenca del río hasta su desembocadura" + (f" más {nombres(sumados)}" if sumados else ""))}]
+    if sumados:
+        opciones.append({"clave": "B", "titulo": "Solo el río", "poligono": poligono_base.wkt, "area_km2": area_base,
+                         "detalle": f"Sin sumar {nombres(sumados)}: lo que el relieve entrega al río"})
+    if dudosos:
+        p, a_ = poligono, area
+        for a in dudosos:
+            p = p.union(gpd.GeoSeries([a.cuenca.poligono], crs=CRS_TRABAJO).to_crs(CRS_GEOGRAFICO).iloc[0])
+            a_ += a.area_km2
+        opciones.append({"clave": "C", "titulo": "Con afluentes dudosos", "poligono": p.wkt, "area_km2": a_,
+                         "detalle": f"Suma también {nombres(dudosos)}, que no tienen evidencia suficiente"})
+    return opciones
 
 
 def lineas_igac(geom_wgs84, margen_grados: float = 0.003, post=requests.post, reintentos: int = 4):

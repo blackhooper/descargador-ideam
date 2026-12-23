@@ -335,6 +335,7 @@ EN = {
         "Pick a department or municipality and see every water body inside it, named or not. Useful to locate where a river starts.",
     "Por departamento o municipio":
         "By department or municipality",
+    "Opciones de cuenca": "Basin options",
     "Por nombre":
         "By name",
     "El servicio del IDEAM no respondió del todo: puede faltar algún resultado. Vuelve a intentarlo.":

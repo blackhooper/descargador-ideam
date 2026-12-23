@@ -84,8 +84,30 @@ def error_acceso():
     return ErrorAccesoIDEAM(ULTIMO_FALLO_ACCESO["tipo"] or "red", ULTIMO_FALLO_ACCESO["detalle"])
 
 
+_TOKEN_GUARDADO = {"token": None, "vence": 0.0}
+_REINTENTOS = 3
+
+
+def _pausa_reintento(intento):
+    time.sleep(1.5 * (intento + 1))
+
+
 def obtener_token():
-    """Token del portal, o None si falla (el motivo queda en ULTIMO_FALLO_ACCESO)."""
+    """Token del portal, o None si falla (el motivo queda en ULTIMO_FALLO_ACCESO).
+    Reusa el token mientras esta vigente y reintenta si el portal no responde (caida pasajera o limite por IP)."""
+    if _TOKEN_GUARDADO["token"] and time.time() < _TOKEN_GUARDADO["vence"]:
+        return _TOKEN_GUARDADO["token"]
+    token = None
+    for intento in range(_REINTENTOS):
+        token = _pedir_token()
+        if token or ULTIMO_FALLO_ACCESO["tipo"] not in ("red", "servidor"):
+            break
+        if intento < _REINTENTOS - 1:
+            _pausa_reintento(intento)
+    return token
+
+
+def _pedir_token():
     url = "https://modulopersonalizado.ideam.gov.co/DhimeServicePortal/token"
     headers = {
         "Accept": "application/json, text/javascript, */*; q=0.01",
@@ -123,6 +145,11 @@ def obtener_token():
     if not token:
         return fallo("rechazado", "respuesta sin token")
     ULTIMO_FALLO_ACCESO.update(tipo=None, detalle="")
+    try:
+        vigencia = int(response.json().get("expires_in") or 0)
+    except (ValueError, TypeError):
+        vigencia = 0
+    _TOKEN_GUARDADO.update(token=token, vence=time.time() + max(0, min(vigencia, 3600) - 120))
     return token
 
 
@@ -137,21 +164,30 @@ def consultar_api(ruta, params=None, token=None):
     token = token or obtener_token()
     if not token:
         raise error_acceso()
-    try:
-        response = requests.get(
-            URL_API_IDEAM + ruta,
-            params=params,
-            headers={
-                "Authorization": "Bearer " + token,
-                "Origin": "https://atencionciudadano.ideam.gov.co",
-                "Referer": "https://atencionciudadano.ideam.gov.co/",
-                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/151.0.0.0 Safari/537.36"
-            },
-            timeout=120,
-        )
-    except requests.RequestException as e:
-        raise ErrorAccesoIDEAM("red") from e
+    for intento in range(_REINTENTOS):
+        try:
+            response = requests.get(
+                URL_API_IDEAM + ruta,
+                params=params,
+                headers={
+                    "Authorization": "Bearer " + token,
+                    "Origin": "https://atencionciudadano.ideam.gov.co",
+                    "Referer": "https://atencionciudadano.ideam.gov.co/",
+                    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/151.0.0.0 Safari/537.36"
+                },
+                timeout=120,
+            )
+        except requests.RequestException as e:
+            if intento < _REINTENTOS - 1:
+                _pausa_reintento(intento)
+                continue
+            raise ErrorAccesoIDEAM("red") from e
+        if response.status_code >= 500 and intento < _REINTENTOS - 1:
+            _pausa_reintento(intento)
+            continue
+        break
     if response.status_code in (401, 403):
+        _TOKEN_GUARDADO["token"] = None
         raise ErrorAccesoIDEAM("rechazado", f"HTTP {response.status_code}")
     if response.status_code >= 500:
         raise ErrorAccesoIDEAM("servidor", f"HTTP {response.status_code}")

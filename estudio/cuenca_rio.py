@@ -36,12 +36,15 @@ from estudio.terreno import CRS_GEOGRAFICO, CRS_TRABAJO, ErrorTerreno
 
 URL_ZONIFICACION = ("https://dhime.ideam.gov.co/server/rest/services/Cartografia_Tematica/"
                     "ZonificacionHidrografica/MapServer")
+URL_HIDROGRAFIA = "https://dhime.ideam.gov.co/server/rest/services/Cartografia_Basica/Hidrografia/MapServer"
 CAPA_ZONIFICACION = 0            # «Zonificación Hidrográfica 2025»; la capa 1 es la de 2013
 PLAZO_S = (5, 30)
 
 TOLERANCIA_CELDAS = 5            # el IGAC (1:100.000) y el modelo no coinciden al metro: se acepta 5 celdas (150 m)
 COBERTURA_MINIMA = 0.8           # menos de esto del río dentro de su cuenca: se avisa
 HUECO_MAX_CELDAS = 100           # ~3 km: lo más que se sigue el agua para saltar un hueco de la línea del IGAC
+HUECOS_CORRECCION = (300, 600)   # si las reglas fallan con el hueco normal, se repite con estos (~9 y ~18 km): en llanuras
+                                 # planas el agua serpentea y entre dos tramos del cauce puede recorrer más de 3 km
 SALTO_ACUMULACION = 3.0          # al entregar al río receptor, la acumulación se multiplica al menos por esto
 MARGEN_MIN_GRADOS = 0.06         # margen mínimo alrededor del río para que quepan sus afluentes (~7 km)
 MARGEN_RELATIVO = 0.25           # y un cuarto de lo que mide el río
@@ -73,6 +76,7 @@ PASOS = {   # clave -> título (el detalle lo pone cada paso al empezar: qué ha
     "preparar": "Preparar el relieve",
     "desembocadura": "Ubicar la desembocadura",
     "cuenca": "Delimitar la cuenca",
+    "afluentes": "Revisar afluentes del IGAC",
     "zonificacion": "Consultar la zonificación hidrográfica",
 }
 
@@ -167,7 +171,8 @@ def mascara_del_rio(flujo: terreno.Flujo, geom_wgs84, tolerancia_celdas: int = T
     return mascara
 
 
-def _siguiente_del_rio(c: int, destino: np.ndarray, plano: np.ndarray, acc: np.ndarray, salto: float) -> int:
+def _siguiente_del_rio(c: int, destino: np.ndarray, plano: np.ndarray, acc: np.ndarray, salto: float,
+                       hueco_max: int = HUECO_MAX_CELDAS) -> int:
     """Celda del río a la que drena la celda `c`, o -1 si ahí termina el río (su desembocadura).
 
     Si el agua pasa a una celda con `salto` veces más acumulación, ya es del río receptor: -1. Si sale de las celdas del
@@ -175,7 +180,7 @@ def _siguiente_del_rio(c: int, destino: np.ndarray, plano: np.ndarray, acc: np.n
     y si el agua vuelve a las celdas del río, el hueco no es el final del río. Si no vuelve, o antes pasa al receptor, sí
     lo es."""
     actual = c
-    for paso in range(HUECO_MAX_CELDAS + 1):
+    for paso in range(hueco_max + 1):
         d = destino[actual]
         if d < 0 or acc[d] >= salto * acc[actual]:
             return -1
@@ -185,8 +190,8 @@ def _siguiente_del_rio(c: int, destino: np.ndarray, plano: np.ndarray, acc: np.n
     return -1
 
 
-def ubicar_desembocadura(flujo: terreno.Flujo, geom_wgs84, salto: float = SALTO_ACUMULACION
-                         ) -> tuple[terreno.PuntoCierre, float]:
+def ubicar_desembocadura(flujo: terreno.Flujo, geom_wgs84, salto: float = SALTO_ACUMULACION,
+                         hueco_max: int = HUECO_MAX_CELDAS) -> tuple[terreno.PuntoCierre, float]:
     """Celda donde el río entrega su agua, y qué fracción de su cauce drena hasta ahí.
 
     Se parte de las celdas que cubre el río del IGAC. En cada una se sigue el agua (D8) mientras siga dentro del río y
@@ -209,7 +214,7 @@ def ubicar_desembocadura(flujo: terreno.Flujo, geom_wgs84, salto: float = SALTO_
     masa[celdas] = 1.0
     salidas = []
     for c in orden:
-        d = _siguiente_del_rio(c, destino, plano, acc, salto)
+        d = _siguiente_del_rio(c, destino, plano, acc, salto, hueco_max)
         if d < 0:
             salidas.append(c)
         else:
@@ -228,6 +233,38 @@ def ubicar_desembocadura(flujo: terreno.Flujo, geom_wgs84, salto: float = SALTO_
 # ---------------------------------------------------------------------------------------------------------------
 # Cuenca del río
 # ---------------------------------------------------------------------------------------------------------------
+def _cobertura(flujo, geom_wgs84, cuenca) -> float:
+    rio = mascara_del_rio(flujo, geom_wgs84, 1)
+    return float((rio & cuenca.mascara).sum() / max(1, rio.sum()))
+
+
+def _cierre_corregido(flujo, geom_wgs84, dem, bbox, ampliaciones, avance):
+    """Ubica la desembocadura, delimita y revisa con las reglas «Desembocadura» y «Río completo». Si fallan, repite con
+    huecos más largos (`HUECOS_CORRECCION`) y se queda con el intento que no falle o, si ninguno, con el que menos falla
+    (y más cauce cubre). Devuelve (punto, cuenca, cobertura, hueco usado)."""
+    from estudio import reglas_cuenca
+    mejor = None
+    for hueco in (HUECO_MAX_CELDAS,) + HUECOS_CORRECCION:
+        avance.paso("desembocadura", "Sigue el agua sobre el río del IGAC y busca la celda donde lo entrega al río receptor."
+                    + ("" if hueco == HUECO_MAX_CELDAS else f" Las revisiones fallaron: se repite siguiendo el agua hasta "
+                                                              f"{hueco * 30 / 1000:.0f} km entre tramos."))
+        punto, fraccion = ubicar_desembocadura(flujo, geom_wgs84, hueco_max=hueco)
+        avance.dato("desembocadura", _a_wgs84(punto.x, punto.y))
+        avance.paso("cuenca", "Junta todas las celdas que drenan hasta la desembocadura.")
+        cuenca = terreno.delinear(flujo, punto)
+        cobertura = _cobertura(flujo, geom_wgs84, cuenca)
+        prueba = CuencaDeRio(cuenca, _a_wgs84(punto.x, punto.y), bbox, dem, flujo, cobertura, ampliaciones, [])
+        fallas = sum(r.estado == reglas_cuenca.FALLA for r in (
+            reglas_cuenca.revisar_desembocadura(prueba, geom_wgs84), reglas_cuenca.revisar_cobertura(prueba)))
+        if mejor is None or (fallas, -cobertura) < (mejor[0], -mejor[3]):
+            mejor = (fallas, punto, cuenca, cobertura, hueco)
+        if fallas == 0:
+            break
+    _, punto, cuenca, cobertura, hueco = mejor
+    avance.dato("poligono", gpd.GeoSeries([cuenca.poligono], crs=CRS_TRABAJO).to_crs(CRS_GEOGRAFICO).iloc[0])
+    return punto, cuenca, cobertura, hueco
+
+
 def calcular(geom_wgs84, leer_dem=terreno.leer_copernicus, carpeta: Path | None = None,
              avance: Avance | None = None) -> CuencaDeRio:
     """Cuenca propia de un río. Lee el modelo de elevación de una ventana alrededor del río y, si la cuenca sale
@@ -248,14 +285,11 @@ def calcular(geom_wgs84, leer_dem=terreno.leer_copernicus, carpeta: Path | None 
         avance.paso("preparar", "Rellena depresiones y planicies y calcula hacia dónde corre el agua en cada celda (D8) y "
                                 "cuánta llega. La primera vez de la sesión tarda más porque compila el cálculo.")
         flujo = terreno.acondicionar(dem.ruta, robusto=True)
-        avance.paso("desembocadura", "Sigue el agua sobre el río del IGAC y busca la celda donde lo entrega al río receptor.")
-        punto, _ = ubicar_desembocadura(flujo, geom_wgs84)
-        avance.dato("desembocadura", _a_wgs84(punto.x, punto.y))
-        avance.paso("cuenca", "Junta todas las celdas que drenan hasta la desembocadura.")
-        cuenca = terreno.delinear(flujo, punto)
+        punto, cuenca, cobertura, hueco = _cierre_corregido(flujo, geom_wgs84, dem, bbox, ampliaciones, avance)
+        if hueco != HUECO_MAX_CELDAS:
+            avisos.append(f"Las revisiones del primer intento fallaron (el agua serpentea entre tramos del río del IGAC) y "
+                          f"se recalculó siguiendo el agua hasta {hueco * 30 / 1000:.0f} km entre tramos.")
         avance.dato("poligono", gpd.GeoSeries([cuenca.poligono], crs=CRS_TRABAJO).to_crs(CRS_GEOGRAFICO).iloc[0])
-        cobertura = float((mascara_del_rio(flujo, geom_wgs84, 1) & cuenca.mascara).sum()
-                          / max(1, mascara_del_rio(flujo, geom_wgs84, 1).sum()))
         if not cuenca.cortada:
             break
         if ampliaciones == MAX_AMPLIACIONES:
@@ -282,20 +316,80 @@ def cuenca_completa(geom_wgs84, avance: Avance | None = None, **kw) -> dict:
     servicio de zonificación falla, `zonas` queda en None y la cuenca se muestra igual."""
     avance = avance or Avance()
     r = calcular(geom_wgs84, avance=avance, **kw)
-    poligono = r.poligono_wgs84()
+    poligono_base = r.poligono_wgs84()
+    avance.paso("afluentes", "Busca en los cauces del IGAC (dhime.ideam.gov.co, Hidrografía) afluentes que desembocan en el "
+                             "río pero que el relieve no entregó a su cuenca.")
+    from estudio import reglas_cuenca
+    lineas = lineas_igac(geom_wgs84)
+    afluentes = reglas_cuenca.afluentes_perdidos(r, geom_wgs84, lineas) if lineas is not None else None
+    poligono, area = poligono_base, r.cuenca.area_km2
+    for a in afluentes or []:
+        if a.clara:
+            poligono = poligono.union(gpd.GeoSeries([a.cuenca.poligono], crs=CRS_TRABAJO).to_crs(CRS_GEOGRAFICO).iloc[0])
+            area += a.area_km2
     avance.paso("zonificacion", "Pregunta al servicio de mapas del IDEAM (dhime.ideam.gov.co, Zonificación Hidrográfica "
                                 "2025) qué área, zona y subzona toca la cuenca.")
     try:
         zonas = [vars(u) for u in zonificacion(poligono)]
     except ErrorTerreno:
         zonas = None
-    from estudio import reglas_cuenca
     revisiones = reglas_cuenca.revisar(r, geom_wgs84, [UnidadOficial(**z) for z in zonas] if zonas else None)
+    revisiones.append(reglas_cuenca.revision_afluentes(afluentes))
     avance.terminar()
     return {"revisiones": [vars(x) for x in revisiones], "nivel": reglas_cuenca.nivel(revisiones),
-            "poligono": poligono.wkt, "area_km2": r.cuenca.area_km2, "elev_min": r.cuenca.elev_min,
+            "poligono": poligono.wkt, "area_km2": area, "poligono_base": poligono_base.wkt,
+            "area_base_km2": r.cuenca.area_km2,
+            "afluentes": None if afluentes is None else [
+                {"nombre": a.nombre, "longitud_km": a.longitud_km, "area_km2": a.area_km2, "clara": a.clara,
+                 "motivo": a.motivo, "poligono": None if a.cuenca is None else gpd.GeoSeries(
+                     [a.cuenca.poligono], crs=CRS_TRABAJO).to_crs(CRS_GEOGRAFICO).iloc[0].wkt} for a in afluentes], "elev_min": r.cuenca.elev_min,
             "elev_max": r.cuenca.elev_max, "desembocadura": r.desembocadura_wgs84, "cobertura": r.cobertura_cauce,
             "avisos": r.avisos, "zonas": zonas}
+
+
+def lineas_igac(geom_wgs84, margen_grados: float = 0.003, post=requests.post, reintentos: int = 4):
+    """Cauces del IGAC (hidrografía 1:100.000) que pasan junto al río (a ~300 m), como [(nombre, línea WGS84)]: los
+    afluentes que le desembocan y el propio río. Solo se pide ese corredor, no toda la cuenca (tarda mucho menos). None
+    si el servicio no responde (a veces reinicia la conexión: se reintenta con espera)."""
+    import time
+    from shapely.geometry import shape
+    corredor = _esri(geom_wgs84.simplify(0.0005).buffer(margen_grados).simplify(0.0005))
+
+    def una_capa(capa):
+        salida = []
+        desplazo = 0
+        while True:
+            datos = None
+            for intento in range(reintentos):
+                try:
+                    r = post(f"{URL_HIDROGRAFIA}/{capa}/query", data={
+                        "where": "1=1", "geometry": corredor, "geometryType": "esriGeometryPolygon",
+                        "inSR": 4326, "spatialRel": "esriSpatialRelIntersects", "outFields": "nombre_geografico",
+                        "returnGeometry": "true", "outSR": 4326, "f": "geojson", "resultOffset": desplazo,
+                        "resultRecordCount": 500, "maxAllowableOffset": 0.0003, "orderByFields": "objectid"},
+                        timeout=PLAZO_S)
+                    r.raise_for_status()
+                    datos = r.json()
+                    if "error" in datos:
+                        raise ValueError(datos["error"])
+                    break
+                except (requests.RequestException, ValueError):
+                    datos = None
+                    time.sleep(2 * (intento + 1))
+            if datos is None:
+                return None
+            pagina = datos.get("features") or []
+            salida += [((f.get("properties") or {}).get("nombre_geografico"), shape(f["geometry"]))
+                       for f in pagina if f.get("geometry")]
+            if len(pagina) < 500 and not datos.get("exceededTransferLimit"):
+                break
+            desplazo += len(pagina)
+        return salida
+
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        capas = list(pool.map(una_capa, (0, 1)))
+    return None if any(c is None for c in capas) else capas[0] + capas[1]
 
 
 def _a_wgs84(x, y):

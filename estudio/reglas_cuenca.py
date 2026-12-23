@@ -17,6 +17,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 import numpy as np
+import rasterio.features
 import rasterio.transform
 
 from estudio import cuenca_rio, terreno
@@ -242,3 +243,122 @@ def proponer_desde_punto(r_flujo: terreno.Flujo, lon: float, lat: float, radio_m
     (`cuenca.punto.distancia_m`) para que la persona vea cuánto se movió su punto."""
     punto = terreno.ubicar_punto_cierre(r_flujo, lon, lat, radio_m=radio_m)
     return terreno.delinear(r_flujo, punto)
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Afluentes del IGAC que el relieve no entrega al río (regla 8)
+# ---------------------------------------------------------------------------------------------------------------
+LONGITUD_MIN_AFLUENTE_KM = 3.0
+FRACCION_FUERA_MIN = 0.5          # del afluente que cae fuera de la cuenca calculada
+TOL_BOCA_M = 300.0                # el extremo del afluente debe tocar el río y caer dentro de la cuenca
+MAX_AFLUENTES = 3
+DISTANCIA_MAX_BLOQUE_M = 1000.0   # el bloque del afluente debe tocar (o casi) la cuenca calculada
+AREA_MAX_RELATIVA = 0.5           # el bloque no puede ser más de la mitad de la cuenca: sería otro río
+
+
+@dataclass
+class Afluente:
+    nombre: str
+    longitud_km: float
+    fraccion_fuera: float             # del cauce del IGAC que cae fuera de la cuenca calculada
+    area_km2: float                   # de la cuenca del afluente (0 si no se pudo delimitar)
+    cuenca: terreno.Cuenca | None
+    clara: bool                       # evidencia suficiente para sumarla
+    motivo: str                       # por qué se suma, o por qué solo se avisa
+
+
+def afluentes_perdidos(r: cuenca_rio.CuencaDeRio, geom_wgs84, lineas: list[tuple[str, object]]) -> list[Afluente]:
+    """Regla 8. En el mapa del IGAC un afluente desemboca en el río, pero el relieve (D8) a veces manda su agua a otro
+    lado, sobre todo donde sale de la montaña a una llanura plana: entonces su cuenca queda fuera. `lineas` son
+    (nombre, geometría WGS84) de los cauces del IGAC alrededor de la cuenca. Devuelve los afluentes cuyo extremo toca el
+    río dentro de la cuenca y que quedan casi todos fuera, con su cuenca (la del punto de mayor acumulación del
+    afluente fuera de la cuenca). Es `clara` si el bloque no está cortado por el borde, toca la cuenca, no se cruza con
+    ella y es menor que la mitad de la cuenca."""
+    import geopandas as gpd
+    from shapely.geometry import Point
+    cuenca = r.cuenca
+    rio = gpd.GeoSeries([geom_wgs84], crs=terreno.CRS_GEOGRAFICO).to_crs(terreno.CRS_TRABAJO).iloc[0]
+    dentro_ancha = cuenca.poligono.buffer(TOL_BOCA_M)
+    cand = []
+    validas = [(n, g) for n, g in lineas if n and g is not None and not g.is_empty
+               and g.geom_type in ("LineString", "MultiLineString")]
+    if not validas:
+        return []
+    proy = gpd.GeoSeries([g for _, g in validas], crs=terreno.CRS_GEOGRAFICO).to_crs(terreno.CRS_TRABAJO)
+    largos = proy.length.to_numpy()
+    cerca = proy.intersects(rio.buffer(TOL_BOCA_M)).to_numpy()          # solo las que pasan junto al río
+    for k in np.flatnonzero(cerca & (largos >= LONGITUD_MIN_AFLUENTE_KM * 1000)):
+        nombre, gp, largo = validas[k][0], proy.iloc[k], float(largos[k])
+        if gp.intersection(rio.buffer(100)).length > 0.5 * largo:       # es el propio río
+            continue
+        fuera = gp.difference(cuenca.poligono.buffer(150)).length / largo
+        if fuera < FRACCION_FUERA_MIN:
+            continue
+        extremos = [Point(l.coords[i]) for l in getattr(gp, "geoms", [gp]) for i in (0, -1)]
+        if not any(e.distance(rio) <= TOL_BOCA_M and dentro_ancha.contains(e) for e in extremos):
+            continue
+        cand.append((largo, nombre, gp, fuera))
+    cand.sort(key=lambda t: -t[0])
+    acc = np.asarray(r.flujo.acc, dtype="float64")
+    out = []
+    base_falla = any(x.estado == FALLA for x in (revisar_desembocadura(r, geom_wgs84), revisar_cobertura(r)))
+    for largo, nombre, gp, fuera in cand[:MAX_AFLUENTES]:
+        if base_falla:
+            out.append(Afluente(nombre, largo / 1000, fuera, 0.0, None, False, "la cuenca del río no pasó las revisiones "
+                                "de desembocadura o río completo: primero hay que corregirla"))
+            continue
+        mascara = rasterio.features.rasterize([(gp, 1)], out_shape=r.flujo.forma, transform=r.flujo.transform, fill=0,
+                                              all_touched=True, dtype="uint8").astype(bool)
+        mascara &= ~cuenca.mascara
+        mascara &= acc < 0.5 * acc[cuenca.punto.fila, cuenca.punto.columna]
+        if not mascara.any():
+            out.append(Afluente(nombre, largo / 1000, fuera, 0.0, None, False, "no se pudo ubicar su cauce en el relieve"))
+            continue
+        i = np.argmax(np.where(mascara, acc, -1))
+        fila, col = divmod(int(i), r.flujo.forma[1])
+        x, y = rasterio.transform.xy(r.flujo.transform, fila, col)
+        punto = terreno.PuntoCierre(x, y, x, y, 0.0, float(acc[fila, col] * r.flujo.area_celda_km2), fila=fila, columna=col)
+        try:
+            bloque = terreno.delinear(r.flujo, punto)
+        except terreno.ErrorTerreno:
+            out.append(Afluente(nombre, largo / 1000, fuera, 0.0, None, False, "su cuenca salió vacía"))
+            continue
+        solape = float((bloque.mascara & cuenca.mascara).sum()) / max(1, bloque.celdas)
+        distancia = bloque.poligono.distance(cuenca.poligono)
+        motivos = []
+        if bloque.cortada:
+            motivos.append("toca el borde del modelo")
+        if solape > 0.05:
+            motivos.append("se cruza con la cuenca del río")
+        if distancia > DISTANCIA_MAX_BLOQUE_M:
+            motivos.append(f"queda a {distancia / 1000:.1f} km de la cuenca".replace(".", ","))
+        if bloque.area_km2 > AREA_MAX_RELATIVA * cuenca.area_km2:
+            motivos.append("es demasiado grande para ser un afluente")
+        previos = [o.cuenca for o in out if o.cuenca is not None]
+        if any((bloque.mascara & p.mascara).sum() > 0.5 * bloque.celdas for p in previos):
+            continue                                             # el mismo bloque ya sumado por otro cauce
+        clara = not motivos
+        motivo = ("el IGAC lo dibuja desembocando en el río, el relieve manda su agua a otro lado y su cuenca toca la "
+                  "cuenca del río" if clara else "; ".join(motivos))
+        out.append(Afluente(nombre, largo / 1000, fuera, bloque.area_km2, bloque, clara, motivo))
+    return out
+
+
+def revision_afluentes(afluentes: list[Afluente] | None) -> Revision:
+    """Resumen de la regla 8 para la lista de revisiones. `None` si no se pudo consultar los cauces del IGAC."""
+    nombre = "Afluentes del IGAC"
+    if afluentes is None:
+        return Revision(nombre, AVISA, "No se pudieron consultar los cauces del IGAC alrededor de la cuenca: no se revisó "
+                        "si algún afluente quedó fuera.")
+    if not afluentes:
+        return Revision(nombre, PASA, "Ningún afluente del IGAC desemboca en el río y queda fuera de la cuenca.")
+    sumados = [a for a in afluentes if a.clara]
+    dudosos = [a for a in afluentes if not a.clara]
+    partes = []
+    if sumados:
+        partes.append("Se sumó la cuenca de " + ", ".join(f"{a.nombre} ({a.area_km2:.1f} km²)".replace(".", ",")
+                                                          for a in sumados) + ": el IGAC los dibuja desembocando en el río "
+                      "pero el relieve mandaba su agua a otro lado.")
+    if dudosos:
+        partes.append("Sin sumar por falta de evidencia: " + "; ".join(f"{a.nombre} ({a.motivo})" for a in dudosos) + ".")
+    return Revision(nombre, AVISA if dudosos else PASA, " ".join(partes))

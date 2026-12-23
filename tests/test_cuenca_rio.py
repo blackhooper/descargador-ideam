@@ -165,7 +165,7 @@ class ProcesoVisible(unittest.TestCase):
             self.assertLess(tipos.index("imagen"), tipos.index("desembocadura"))
             self.assertLess(tipos.index("desembocadura"), tipos.index("cuenca"))
             imagenes = {e["id"] for e in a.eventos() if e["tipo"] == "imagen"}
-            self.assertEqual({"relieve", "relleno"}, imagenes)
+            self.assertEqual({"relieve", "relleno", "direccion", "acumulacion"}, imagenes)
             self.assertEqual([e["n"] for e in a.eventos()], list(range(len(a.eventos()))))   # numerados sin huecos
             self.assertEqual(len(a.eventos(3)), len(a.eventos()) - 3)
 
@@ -246,3 +246,17 @@ class Zonificacion(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Etapas(unittest.TestCase):
+    def test_acondicionar_avisa_cada_etapa_con_sus_segundos(self):
+        with tempfile.TemporaryDirectory() as t:
+            dem = valle_con_afluente(Path(t) / "valle.tif")
+            vistos = []
+            terreno.acondicionar(dem, robusto=True, avisar=lambda etapa, s: vistos.append((etapa, s)))
+            self.assertEqual(["relleno", "direccion", "acumulacion"], [e for e, _ in vistos])
+            self.assertTrue(all(s >= 0 for _, s in vistos))
+
+    def test_calentar_empieza_pendiente(self):
+        from estudio import calentar
+        self.assertIn(calentar.estado()["fase"], ("pendiente", "calentando", "listo", "error"))

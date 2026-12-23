@@ -346,15 +346,22 @@ def _crear_priority_flood():
 _priority_flood = None
 
 
-def acondicionar(ruta_dem: Path, robusto: bool = False) -> Flujo:
+def acondicionar(ruta_dem: Path, robusto: bool = False, avisar=None) -> Flujo:
     """Relleno de pozos y depresiones, zonas planas, dirección D8 y acumulación de flujo.
 
     `robusto`: en lugar del relleno y la resolución de zonas planas de pysheds usa el relleno con pendiente mínima
     (`_crear_priority_flood`), que no deja pozos dentro de las planicies. Es lo que necesita una cuenca que atraviesa una
-    sabana, como la del Teusacá en su tramo bajo."""
+    sabana, como la del Teusacá en su tramo bajo.
+
+    `avisar(etapa, segundos)`, si se da, cuenta cada etapa al terminarla («relleno», «direccion», «acumulacion») con lo
+    que tardó: la primera vez después de iniciar la app tarda mucho más porque numba compila el cálculo (ver
+    `estudio/calentar.py`)."""
+    import time
+    avisar = avisar or (lambda *a, **k: None)
     Grid = _grid_pysheds()
     grid = Grid.from_raster(str(ruta_dem))
     dem = grid.read_raster(str(ruta_dem))
+    t0 = time.time()
     if robusto:
         global _priority_flood
         if _priority_flood is None:
@@ -369,8 +376,13 @@ def acondicionar(ruta_dem: Path, robusto: bool = False) -> Flujo:
         rellenado = grid.fill_depressions(sin_pozos)
         planas = grid.detect_flats(rellenado)
         inclinado = grid.resolve_flats(rellenado)
+    avisar("relleno", time.time() - t0)
+    t0 = time.time()
     fdir = grid.flowdir(inclinado, dirmap=DIRMAP)
+    avisar("direccion", time.time() - t0)
+    t0 = time.time()
     acc = grid.accumulation(fdir, dirmap=DIRMAP)
+    avisar("acumulacion", time.time() - t0)
 
     base = np.asarray(dem, dtype="float64")
     valido = base != NODATA

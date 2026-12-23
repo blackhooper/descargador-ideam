@@ -354,6 +354,16 @@ def _cierre_corregido(flujo, geom_wgs84, dem, bbox, ampliaciones, avance, rej=No
     return punto, cuenca, cobertura, hueco
 
 
+def _avisar_etapas(avance: Avance):
+    textos = {"relleno": "Relleno de hundimientos y planicies (Priority-Flood con pendiente mínima)",
+              "direccion": "Dirección del agua en cada cuadro (D8, hacia el vecino más bajo)",
+              "acumulacion": "Acumulación: cuántos cuadros desembocan en cada uno"}
+
+    def avisar(etapa, segundos):
+        avance.registro(f"{textos[etapa]}: {_n(segundos, 1)} s.")
+    return avisar
+
+
 def _mostrar_relieve(avance: Avance, dem: terreno.DemPreparado):
     """El relieve recién leído sobre el mapa. Devuelve la rejilla de longitud y latitud para las imágenes que siguen
     (None si no se pudo dibujar: el cálculo sigue igual)."""
@@ -385,6 +395,12 @@ def _mostrar_flujo(avance: Avance, flujo: terreno.Flujo, rej, ventana_km2: float
                             f"agua quedaría atrapada. Otros {_n(relleno['planas'])} cuadros de planicie recibieron una "
                             "pendiente mínima (azul claro) para que el agua no se quede quieta.")
             avance.evento("imagen", id="relleno", **relleno)
+        avance.registro("Cada cuadro apunta ahora hacia el vecino por el que baja el agua (un color por dirección).")
+        avance.evento("imagen", id="direccion", **proceso_visual.imagen_direccion(flujo, rej))
+        acumulada = proceso_visual.imagen_acumulacion(flujo, rej)
+        avance.registro(f"Sumando de arriba hacia abajo cuánta agua llega a cada cuadro: en el punto más bajo llegan "
+                        f"{_n(acumulada['max_km2'])} km².")
+        avance.evento("imagen", id="acumulacion", **acumulada)
         agua = proceso_visual.red_agua(flujo, ventana_km2)
         avance.registro(f"El agua se junta en {_n(len(agua['tramos']))} tramos de cauce (cuadros que reciben el agua de al "
                         f"menos {_n(agua['umbral_km2'], 1)} km²).")
@@ -417,7 +433,11 @@ def calcular(geom_wgs84, leer_dem=terreno.leer_copernicus, carpeta: Path | None 
         rej = _mostrar_relieve(avance, dem)
         avance.paso("preparar", "Rellena depresiones y planicies y calcula hacia dónde corre el agua en cada celda (D8) y "
                                 "cuánta llega. La primera vez de la sesión tarda más porque compila el cálculo.")
-        flujo = terreno.acondicionar(dem.ruta, robusto=True)
+        from estudio import calentar
+        if calentar.estado()["fase"] == "calentando":
+            avance.registro("El cálculo se está compilando: pasa una sola vez cada vez que se inicia la app y tarda cerca "
+                            "de un minuto. Las siguientes cuencas ya no esperan.")
+        flujo = terreno.acondicionar(dem.ruta, robusto=True, avisar=_avisar_etapas(avance))
         _mostrar_flujo(avance, flujo, rej, ancho * alto)
         punto, cuenca, cobertura, hueco = _cierre_corregido(flujo, geom_wgs84, dem, bbox, ampliaciones, avance, rej)
         if hueco != HUECO_MAX_CELDAS:

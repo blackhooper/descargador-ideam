@@ -34,6 +34,7 @@ MIN_LETRAS = 3
 RUTA_INDICE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data", "nombres_hidrografia.csv")
 MAX_SUGERENCIAS = 8
 PLAZO_S = (5, 15)               # (conectar, leer) por consulta: un servicio colgado no deja la busqueda esperando minutos
+REINTENTOS_CAPA = 2             # veces que se vuelve a pedir una capa que no respondio, antes de dar la busqueda por incompleta
 INTENTOS = 4                    # el servidor del IDEAM falla a ratos (en una prueba, 1 de cada 3 consultas): se reintenta
 MAX_PAGINAS = 5                 # el servicio da hasta 1.000 por consulta; con mas coincidencias se avisa y se pide afinar
 MAX_CANDIDATOS = 25
@@ -241,6 +242,13 @@ def buscar(texto, tipos=None, exacto=False):
     capas = [c for c, t in CAPAS.items() if tipos is None or t in tipos]
     with ThreadPoolExecutor(max_workers=len(capas)) as pool:
         respuestas = list(pool.map(una, capas))
+        for _ in range(REINTENTOS_CAPA):      # una capa que no responde deja rios sin piezas: se vuelve a pedir solo esa
+            faltan = [i for i, r in enumerate(respuestas) if r is None]
+            if not faltan:
+                break
+            time.sleep(1.5)
+            for i, r in zip(faltan, pool.map(una, [capas[i] for i in faltan])):
+                respuestas[i] = r
     if all(r is None for r in respuestas):
         print(f"[buscador_rios] sin respuesta del IDEAM para {texto!r}: {causas}", flush=True)   # al registro del servidor
         raise ErrorBusqueda(tr("No se pudo consultar la hidrografía del IDEAM ({causa}). Vuelve a intentarlo: el servidor "
@@ -257,6 +265,8 @@ def buscar(texto, tipos=None, exacto=False):
             if nombre and f.get("geometry"):
                 entidades.append((tipo, str(nombre).strip(), shape(f["geometry"])))
     cands = candidatos(texto, entidades)
+    for c in cands:      # un rio de una busqueda incompleta puede venir con piezas de menos (cuenca de un trozo)
+        c["incompleta"] = any(r is None for r in respuestas)
     if exacto:
         cands = [c for c in cands if c["norm"] == normalizar(texto)]
     return cands, truncado, any(r is None for r in respuestas)

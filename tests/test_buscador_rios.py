@@ -100,8 +100,27 @@ def test_si_una_capa_cae_se_avisa_que_la_busqueda_quedo_incompleta(monkeypatch):
         return ([{"properties": {"nombre_geografico": "Río Teusacá"}, "geometry": geo}] if capa == 0 else []), False
 
     monkeypatch.setattr(b, "_consultar", falso)
+    monkeypatch.setattr(b.time, "sleep", lambda s: None)
     cands, _, incompleta = b.buscar("Teusacá")
     assert incompleta and [c["nombre"] for c in cands] == ["Río Teusacá"]
+    assert all(c["incompleta"] for c in cands)      # el rio sabe que vino de una busqueda incompleta
+
+
+def test_una_capa_que_falla_una_vez_se_vuelve_a_pedir_y_la_busqueda_queda_completa(monkeypatch):
+    intentos = {"n": 0}
+
+    def falso(capa, where):
+        if capa == 0:
+            intentos["n"] += 1
+            if intentos["n"] == 1:
+                raise b.requests.Timeout("colgada")
+        geo = {"type": "LineString", "coordinates": [[-74, 4], [-74, 4.1]]}
+        return ([{"properties": {"nombre_geografico": "Río Teusacá"}, "geometry": geo}] if capa == 0 else []), False
+
+    monkeypatch.setattr(b, "_consultar", falso)
+    monkeypatch.setattr(b.time, "sleep", lambda s: None)
+    cands, _, incompleta = b.buscar("Teusacá")
+    assert not incompleta and intentos["n"] == 2 and not cands[0]["incompleta"]
 
 
 def test_las_capas_se_consultan_a_la_vez(monkeypatch):

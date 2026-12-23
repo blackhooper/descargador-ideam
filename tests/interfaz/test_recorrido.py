@@ -235,3 +235,22 @@ def test_cuerpos_de_agua_de_un_municipio_se_ven_con_o_sin_nombre(pagina):
     dialogo.locator(".st-key-usar_zona button").click()
     pagina.wait_for_selector('[data-testid="stDialog"]', state="detached", timeout=20000)
     pagina.wait_for_selector(".st-key-preparar button:visible:not([disabled])", timeout=60000)   # ya hay area
+
+
+def test_buscar_lo_escrito_muestra_primero_los_rios_y_luego_termina_de_cargar(pagina):
+    pagina.click(".st-key-ir_mapa button")
+    pagina.wait_for_selector('[data-y2k-menu="dibujo"]:visible', timeout=30000)
+    pagina.locator('[data-y2k-menu="dibujo"]:visible').click()
+    pagina.locator("[data-y2k-buscar-rio]:visible").first.click()
+    dialogo = pagina.locator('[data-testid="stDialog"]')
+    marco = dialogo.frame_locator("iframe").first
+    caja = marco.get_by_role("combobox")
+    caja.click()
+    caja.press_sequentially("teusaca", delay=60)
+    marco.get_by_text("Buscar «teusaca»").first.click(timeout=20000)     # lo escrito tal cual, no una sugerencia
+    dialogo.get_by_text("Río Teusacá").first.wait_for(timeout=30000)     # los rios llegan primero
+    dialogo.locator(".st-key-usar_rio button").wait_for(timeout=30000)
+    # y despues de las demas capas el aviso de carga se va y el boton sigue ahi
+    pagina.wait_for_selector("text=Cargando más resultados", state="detached", timeout=60000)
+    dialogo.locator(".st-key-usar_rio button").click()
+    pagina.wait_for_selector(".st-key-preparar button:visible:not([disabled])", timeout=60000)

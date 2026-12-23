@@ -305,6 +305,7 @@ EN = {
     "Primero acércate a tu zona": "Zoom in to your area first",
     "Subir un archivo": "Upload a file",
     "Buscar un río": "Search for a river",
+    "Cargando más resultados…": "Loading more results…",
     "Buscando en la hidrografía del IDEAM…": "Searching the IDEAM hydrography…",
     "En azul fuerte, los que tienen nombre (pasa el cursor para verlo); en azul claro, los que no. Hidrografía 1:100.000 del IGAC, publicada por el IDEAM.":
         "Strong blue: those with a name (hover to see it); light blue: those without. IGAC 1:100,000 hydrography, published by IDEAM.",

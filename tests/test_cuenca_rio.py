@@ -78,11 +78,27 @@ class Calculo(unittest.TestCase):
             dem = valle_con_afluente(Path(t) / "valle.tif")
             linea = _linea_wgs84([(f, 30) for f in range(5, N - 2)])
             from unittest import mock
-            with mock.patch.object(cuenca_rio, "zonificacion", side_effect=terreno.ErrorTerreno("sin red")):
+            with mock.patch.object(cuenca_rio, "zonificacion", side_effect=terreno.ErrorTerreno("sin red")), \
+                    mock.patch.object(cuenca_rio, "lineas_igac", return_value=[]):
                 d = cuenca_rio.cuenca_completa(linea, leer_dem=lambda bbox, destino: terreno.preparar_dem_propio(dem, destino, None),
                                                carpeta=Path(t))
             self.assertIn(d["nivel"], ("alta", "revisar", "baja"))
             self.assertIn("Río completo", [x["regla"] for x in d["revisiones"]])
+            self.assertEqual(d["afluentes"], [])
+            self.assertEqual(d["area_km2"], d["area_base_km2"])
+
+    def test_lineas_igac_reintenta_y_devuelve_none_si_el_servicio_no_responde(self):
+        import requests
+        from unittest import mock
+        from shapely.geometry import box
+        llamadas = []
+
+        def cae(*a, **k):
+            llamadas.append(1)
+            raise requests.ConnectionError()
+        with mock.patch("time.sleep"):
+            self.assertIsNone(cuenca_rio.lineas_igac(box(-74, 4, -73.9, 4.1), post=cae, reintentos=3))
+        self.assertEqual(len(llamadas), 6)      # 3 intentos en cada una de las 2 capas
 
 
 class AvanceVisible(unittest.TestCase):
@@ -91,10 +107,10 @@ class AvanceVisible(unittest.TestCase):
         a.paso("relieve", "descargando")
         a.paso("preparar")
         pasos, _, _ = a.instantanea()
-        self.assertEqual([p["estado"] for p in pasos], ["hecho", "activo", "pendiente", "pendiente", "pendiente"])
+        self.assertEqual([p["estado"] for p in pasos], ["hecho", "activo", "pendiente", "pendiente", "pendiente", "pendiente"])
         a.paso("relieve", "ampliada")           # la cuenca tocó el borde: se vuelve a leer
         pasos, _, _ = a.instantanea()
-        self.assertEqual([p["estado"] for p in pasos], ["activo", "pendiente", "pendiente", "pendiente", "pendiente"])
+        self.assertEqual([p["estado"] for p in pasos], ["activo", "pendiente", "pendiente", "pendiente", "pendiente", "pendiente"])
         a.terminar()
         self.assertTrue(all(p["estado"] == "hecho" for p in a.instantanea()[0]))
 

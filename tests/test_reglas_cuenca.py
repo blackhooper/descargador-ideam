@@ -77,6 +77,21 @@ class Reglas(unittest.TestCase):
         finally:
             rc.DIST_DESEMBOCADURA_M = antes
 
+    def test_afluente_dentro_de_la_cuenca_no_es_perdido_y_la_revision_lo_dice(self):
+        # el afluente del valle sintético (fila 35, desde el oeste) cae dentro de la cuenca: no se marca
+        afl = LineString([a_lonlat(X0 + (c + .5) * 30, Y0 - 35.5 * 30) for c in range(0, 30)])
+        self.assertEqual(rc.afluentes_perdidos(self.r, self.linea, [("Quebrada X", afl)]), [])
+        self.assertEqual(rc.revision_afluentes([]).estado, rc.PASA)
+        self.assertEqual(rc.revision_afluentes(None).estado, rc.AVISA)
+
+    def test_revision_de_afluentes_separa_lo_sumado_de_lo_dudoso(self):
+        a = rc.Afluente("Río Totuí", 20.0, .7, 55.0, None, True, "x")
+        b = rc.Afluente("Quebrada Y", 4.0, .8, 3.0, None, False, "queda a 2,0 km de la cuenca")
+        rv = rc.revision_afluentes([a, b])
+        self.assertEqual(rv.estado, rc.AVISA)
+        self.assertIn("Se sumó la cuenca de Río Totuí", rv.mensaje)
+        self.assertIn("Sin sumar por falta de evidencia: Quebrada Y", rv.mensaje)
+
     def test_nivel_global(self):
         P, A, F = (rc.Revision("x", e, "") for e in (rc.PASA, rc.AVISA, rc.FALLA))
         self.assertEqual(rc.nivel([P]), "alta")

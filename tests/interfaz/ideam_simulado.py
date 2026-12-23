@@ -151,9 +151,12 @@ def _tablas(*_a, **_k):
 
 
 def _hidrografia(capa, where):
-    """Un solo rio con nombre (el Teusaca, cerca de Bogota) en la capa de drenajes; el resto de capas, vacias."""
-    if capa != 0 or "T__S_C_" not in where:
+    """Un solo rio con nombre (el Teusaca, cerca de Bogota): un tramo de linea y otro de cauce doble; el resto, vacio."""
+    if "T__S_C_" not in where or capa not in (0, 1):
         return [], False
+    if capa == 1:   # el cauce doble (poligono): el Teusaca real mezcla lineas y poligonos, y el mapa previo debe aguantarlo
+        poligono = {"type": "Polygon", "coordinates": [[[-73.94, 4.90], [-73.93, 4.91], [-73.94, 4.92], [-73.94, 4.90]]]}
+        return [{"properties": {"nombre_geografico": "Río Teusacá"}, "geometry": poligono}], False
     linea = {"type": "LineString", "coordinates": [[-73.98, 4.80], [-73.96, 4.85], [-73.94, 4.90]]}
     return [{"properties": {"nombre_geografico": "Río Teusacá"}, "geometry": linea}], False
 

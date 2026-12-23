@@ -194,22 +194,52 @@ def buscar_lugar(texto, limite=5):
 
 
 def _cuenca_completa(geom, avance=None, **kw):
-    """Cálculo de cuenca de mentira, lento a propósito: cada paso tarda 2 s para ver el avance en pantalla."""
+    """Cálculo de cuenca de mentira, lento a propósito: cada paso tarda 2 s y emite los mismos eventos que el real (con
+    imágenes lisas), para ver el avance en pantalla."""
+    import numpy as np
     from shapely.geometry import box
-    ventana = (-74.2, 4.5, -73.8, 5.0)
-    for clave in ("relieve", "preparar", "desembocadura", "cuenca", "zonificacion"):
+    from estudio import proceso_visual as pv
+    bbox = (-74.2, 4.5, -73.8, 5.0)
+    bounds = [[4.5, -74.2], [5.0, -73.8]]
+    degradado = np.zeros((90, 80, 4), dtype="uint8")
+    degradado[..., 0] = np.linspace(40, 240, 80)[None, :]
+    degradado[..., 1] = np.linspace(120, 200, 90)[:, None]
+    degradado[..., 3] = 255
+    crece = degradado.copy()
+    crece[..., 0] = np.linspace(0, 254, 80)[None, :]
+    crece[..., 1:3] = 0
+    cuenca = box(-74.0, 4.6, -73.95, 4.94)
+    for clave in ("relieve", "preparar", "desembocadura", "cuenca", "afluentes", "zonificacion"):
         avance.paso(clave, f"detalle de {clave}")
+        avance.registro(f"registro de {clave}")
         if clave == "relieve":
-            avance.dato("ventana", ventana)
+            avance.dato("ventana", bbox)
+            avance.evento("ventana", bbox=list(bbox), ancho_km=44, alto_km=55, ampliaciones=0)
+            avance.evento("tesela", nombre="N04W075", caja=[[4, -75], [5, -74]], estado="abriendo")
+            avance.evento("tesela", nombre="N04W075", caja=[[4, -75], [5, -74]], estado="lista")
+            avance.evento("imagen", id="relieve", png=pv.png_base64(degradado), bounds=bounds,
+                          leyenda={"min": 2548, "max": 3668, "colores": [[38, 115, 76], [120, 160, 80], [214, 200, 110],
+                                                                            [160, 110, 70], [245, 245, 245]]})
+        if clave == "preparar":
+            avance.evento("agua", tramos=[{"c": [[4.95, -74.0], [4.8, -74.02], [4.6, -73.98]], "o": 3}], umbral_km2=1.0)
         if clave == "desembocadura":
             avance.dato("desembocadura", (-74.0, 4.94))
+            avance.evento("desembocadura", lon=-74.0, lat=4.94)
         if clave == "cuenca":
-            avance.dato("poligono", box(-74.0, 4.6, -73.95, 4.94))
+            avance.dato("poligono", cuenca)
+            avance.evento("cuenca", png=pv.png_base64(crece), bounds=[[4.6, -74.0], [4.94, -73.95]], celdas=1000,
+                          recorrido_max_km=60.0, poligono=cuenca.__geo_interface__)
         time.sleep(2)
     avance.terminar()
-    return {"poligono": box(-74.0, 4.6, -73.95, 4.94).wkt, "area_km2": 359.4, "elev_min": 2548.0, "elev_max": 3668.0,
+    return {"poligono": cuenca.wkt, "area_km2": 359.4, "elev_min": 2548.0, "elev_max": 3668.0,
             "desembocadura": (-74.0, 4.94), "cobertura": 0.99, "avisos": [],
             "revisiones": [{"regla": "Área", "estado": "pasa", "mensaje": "Coincide con la referencia."}], "nivel": "alta",
+            "opciones": [{"clave": "A", "titulo": "Más probable", "poligono": cuenca.wkt, "area_km2": 359.4,
+                          "detalle": "Cuenca del río hasta su desembocadura más Río Frío"},
+                         {"clave": "B", "titulo": "Solo el río", "poligono": box(-74.0, 4.6, -73.97, 4.94).wkt,
+                          "area_km2": 300.0, "detalle": "Sin sumar Río Frío"},
+                         {"clave": "C", "titulo": "Con afluentes dudosos", "poligono": box(-74.0, 4.6, -73.93, 4.94).wkt,
+                          "area_km2": 400.0, "detalle": "Suma también Quebrada X"}],
             "zonas": [{"area": "Magdalena Cauca", "zona": "Alto Magdalena", "subzona": "Río Bogotá", "cod_szh": 2120,
                        "fraccion_cuenca": 0.98}]}
 
@@ -230,4 +260,5 @@ def instalar():
     buscador_lugares.buscar = buscar_lugar
     dhime_enriquecimiento.cargar_tablas = _tablas
     from estudio import cuenca_rio
-    cuenca_rio.cuenca_completa = _cuenca_completa
+    if not os.environ.get("CUENCA_REAL"):      # con CUENCA_REAL=1 se usa el cálculo de verdad (a mano, con internet)
+        cuenca_rio.cuenca_completa = _cuenca_completa

@@ -13,6 +13,7 @@ Este módulo no sabe nada de la página: recibe rutas y números y devuelve resu
 from __future__ import annotations
 
 import math
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -112,30 +113,49 @@ def _reproyectar(origen, transform_origen, crs_origen, bbox_wgs84, nodata_origen
                         round(100 * (1 - validos.size / max(1, (~fuera).sum())), 2))
 
 
-def leer_copernicus(bbox, destino: Path, abrir=rasterio.open) -> DemPreparado:
-    """Lee solo la ventana del área desde Copernicus GLO-30 en línea (sin bajar la tesela completa)."""
+def leer_copernicus(bbox, destino: Path, abrir=rasterio.open, avisar=None) -> DemPreparado:
+    """Lee solo la ventana del área desde Copernicus GLO-30 en línea (sin bajar la tesela completa).
+
+    `avisar(evento, **datos)`, si se da, cuenta lo que va pasando para mostrarlo: «conectando» y «abierta» (con el
+    nombre y el rectángulo de cada tesela de 1°), «faltan» (tesela de mar abierto), «leyendo» (la ventana: filas y
+    columnas de la fuente) y «reproyectando»."""
+    avisar = avisar or (lambda *a, **k: None)
     bbox = _validar_bbox(bbox)
     fuentes_abiertas, faltan = [], []
     with rasterio.Env(**_GDAL_REMOTO):
         try:
             for nombre in teselas_copernicus(bbox):
+                caja = _caja_tesela(nombre)
+                avisar("conectando", nombre=nombre, caja=caja, url=COPERNICUS_URL.format(n=nombre))
                 try:
                     fuentes_abiertas.append(abrir("/vsicurl/" + COPERNICUS_URL.format(n=nombre)))
+                    avisar("abierta", nombre=nombre, caja=caja)
                 except rasterio.errors.RasterioIOError:
                     faltan.append(nombre)   # tesela inexistente: mar abierto
+                    avisar("faltan", nombre=nombre, caja=caja)
             if not fuentes_abiertas:
                 raise ErrorTerreno("No se pudo leer Copernicus para esta área. Si el problema sigue, sube tu propio "
                                    "modelo de elevación (.tif).")
+            avisar("leyendo", teselas=len(fuentes_abiertas))
             mosaico, transform = rasterio.merge.merge(fuentes_abiertas, bounds=bbox, nodata=NODATA)
         finally:
             for f in fuentes_abiertas:
                 f.close()
+    avisar("reproyectando", filas=int(mosaico.shape[1]), columnas=int(mosaico.shape[2]))
     dem = _reproyectar(mosaico[0], transform, CRS_GEOGRAFICO, bbox, NODATA, destino)
     dem.fuente = "copernicus_glo30"
     dem.descripcion = "Copernicus GLO-30 (ESA), 30 m, leído en línea"
     if faltan:
         dem.notas.append(f"{len(faltan)} tesela(s) no existen (mar abierto) y quedan sin dato.")
     return dem
+
+
+def _caja_tesela(nombre: str):
+    """Rectángulo ((sur, oeste), (norte, este)) de la tesela de 1° que dice su nombre (Copernicus_DSM_COG_10_N04_00_W075_00_DEM)."""
+    m = re.search(r"_([NS])(\d+)_00_([EW])(\d+)_00_", nombre)
+    lat = int(m.group(2)) * (1 if m.group(1) == "N" else -1)
+    lon = int(m.group(4)) * (1 if m.group(3) == "E" else -1)
+    return ((lat, lon), (lat + 1, lon + 1))
 
 
 TERRARIUM_URL = "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png"
@@ -242,6 +262,7 @@ class Flujo:
     celdas_rellenas: int
     relleno_max_m: float
     celdas_planas: int
+    relleno_m: object = None    # cuánto subió cada celda con el relleno (m, float32), para mostrar dónde se corrigió
 
     @property
     def transform(self):
@@ -357,7 +378,7 @@ def acondicionar(ruta_dem: Path, robusto: bool = False) -> Flujo:
     resx, resy = grid.affine.a, -grid.affine.e
     return Flujo(grid, dem, fdir, acc, area_celda_km2=resx * resy / 1e6,
                  celdas_rellenas=int((dif > 1e-6).sum()), relleno_max_m=float(dif.max(initial=0.0)),
-                 celdas_planas=int(np.asarray(planas).sum()))
+                 celdas_planas=int(np.asarray(planas).sum()), relleno_m=dif.astype("float32"))
 
 
 # ---------------------------------------------------------------------------------------------------------------

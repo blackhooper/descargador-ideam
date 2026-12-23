@@ -17,6 +17,7 @@ Este módulo no sabe nada de la página: recibe la geometría del río (WGS84) y
 from __future__ import annotations
 
 import math
+import re
 import tempfile
 import threading
 import time
@@ -81,6 +82,32 @@ PASOS = {   # clave -> título (el detalle lo pone cada paso al empezar: qué ha
 }
 
 
+EXPLICACIONES = {   # clave -> (qué está pasando, por qué se hace así): corto y sin jerga, para que quien mira aprenda
+    "relieve": ("Se descarga la altura del terreno",
+                "Un modelo de elevación es como una foto del terreno hecha desde el espacio: cada cuadro de 30 m guarda su "
+                "altura sobre el nivel del mar. Lo publica la Agencia Espacial Europea (Copernicus) en teselas de 1° y solo "
+                "se lee la parte que cubre el río."),
+    "preparar": ("Se calcula por dónde correría el agua",
+                 "El agua siempre baja por el lado más empinado. Pero el modelo tiene hoyos falsos donde el agua quedaría "
+                 "atrapada (en rosado): se rellenan. Luego, en cada cuadro se anota hacia cuál de sus 8 vecinos baja el agua "
+                 "y se cuenta cuánta le llega de arriba. Donde llega mucha, hay un río (en azul)."),
+    "desembocadura": ("Se busca dónde el río entrega su agua",
+                      "El cauce del IGAC se pone sobre el relieve y se sigue el agua a lo largo de él. La desembocadura es "
+                      "el cuadro donde el río termina, justo antes de caer a un río más grande (que no cuenta como suyo)."),
+    "cuenca": ("Se junta todo lo que drena hasta ahí",
+               "La cuenca es el terreno cuya agua llega a la desembocadura. Se parte de ese cuadro y se suman los vecinos "
+               "que le entregan su agua, y los que se la entregan a ellos, hacia arriba hasta las crestas que dividen las "
+               "aguas. Lo que se ve crecer es el recorrido real del agua."),
+    "afluentes": ("Se revisan los afluentes que el relieve pudo perder",
+                  "A veces el IGAC dibuja un afluente que desemboca en el río, pero el relieve manda su agua a otro lado "
+                  "(pasa en llanuras muy planas). Se buscan esos afluentes y se calcula su cuenca aparte, para ofrecerla "
+                  "como opción. El servicio de mapas del IDEAM a veces tarda o reinicia la conexión: se reintenta."),
+    "zonificacion": ("Se compara con la división oficial del país",
+                     "El IDEAM divide Colombia en áreas, zonas y subzonas hidrográficas. Así se sabe a cuál pertenece la "
+                     "cuenca calculada y se revisa si coincide con lo oficial."),
+}
+
+
 class Avance:
     """Lo que el cálculo va haciendo, para mostrarlo en la página mientras corre en otro hilo (no hay pantallas de
     carga: la persona ve qué se descarga, de dónde y en qué paso va). `pasos` mantiene el orden de PASOS con su estado
@@ -92,8 +119,22 @@ class Avance:
         self._pasos = {c: {"clave": c, "titulo": t, "estado": "pendiente", "detalle": "", "inicio": 0.0, "fin": 0.0}
                        for c, t in PASOS.items()}
         self._datos: dict = {}
+        self._eventos: list[dict] = []
         self.inicio = time.time()
         self.aviso_actual = ""
+
+    def evento(self, tipo: str, **datos):
+        """Algo que se puede dibujar o contar en el mapa (una tesela, una imagen, un trazo, una línea del registro). La
+        página los repite en orden y por eso llevan número."""
+        with self._candado:
+            self._eventos.append({"n": len(self._eventos), "tipo": tipo, "t": round(time.time() - self.inicio, 1), **datos})
+
+    def registro(self, texto: str):
+        self.evento("log", texto=texto)
+
+    def eventos(self, desde: int = 0) -> list[dict]:
+        with self._candado:
+            return list(self._eventos[desde:])
 
     def paso(self, clave: str, detalle: str = ""):
         """Empieza (o repite) un paso: los anteriores pasan a «hecho» y los siguientes a «pendiente»."""
@@ -109,6 +150,8 @@ class Avance:
                 self._pasos[c].update(estado="pendiente", detalle="", inicio=0.0, fin=0.0)
             p = self._pasos[clave]
             p.update(estado="activo", detalle=detalle, inicio=ahora, fin=0.0)
+        titulo, texto = EXPLICACIONES.get(clave, ("", ""))
+        self.evento("fase", clave=clave, titulo=titulo, texto=texto)
 
     def dato(self, clave: str, valor):
         with self._candado:
@@ -128,6 +171,36 @@ class Avance:
             pasos = [dict(p, segundos=((p["fin"] or ahora) - p["inicio"]) if p["inicio"] else 0.0)
                      for p in self._pasos.values()]
             return pasos, dict(self._datos), ahora - self.inicio
+
+
+def _n(x, dec: int = 0) -> str:
+    """Cifra al estilo colombiano para el registro: 1.234,5 (punto para miles, coma para decimales)."""
+    return f"{x:,.{dec}f}".replace(",", "X").replace(".", ",").replace("X", ".")
+
+
+def _avisar_copernicus(avance: Avance):
+    """Convierte lo que cuenta `terreno.leer_copernicus` en líneas del registro y teselas en el mapa."""
+    def avisar(evento, **d):
+        nombre = d.get("nombre", "")
+        m = re.search(r"_([NS]\d+)_00_([EW]\d+)_00_", nombre)
+        corto = f"{m.group(1)} {m.group(2)}" if m else nombre
+        if evento == "conectando":
+            avance.registro(f"Conectando con Copernicus GLO-30 (copernicus-dem-30m.s3.amazonaws.com) y pidiendo la tesela "
+                            f"{corto}…")
+            avance.evento("tesela", nombre=corto, caja=d["caja"], estado="abriendo")
+        elif evento == "abierta":
+            avance.registro(f"Tesela {corto} abierta: es un cuadro de 1° × 1° (unos 111 × 111 km). No se baja entera.")
+            avance.evento("tesela", nombre=corto, caja=d["caja"], estado="lista")
+        elif evento == "faltan":
+            avance.registro(f"La tesela {corto} no existe: es mar abierto.")
+            avance.evento("tesela", nombre=corto, caja=d["caja"], estado="mar")
+        elif evento == "leyendo":
+            avance.registro(f"Leyendo solo la ventana marcada de {d['teselas']} tesela(s): alturas en metros, una por cada "
+                            "cuadro de 1 segundo de arco (~30 m).")
+        elif evento == "reproyectando":
+            avance.registro(f"Llegaron {_n(d['filas'])} × {_n(d['columnas'])} alturas. Se pasan a una grilla en metros "
+                            "(EPSG:9377, Magna-SIRGAS origen nacional) para medir áreas reales.")
+    return avisar
 
 
 def _km(bbox):
@@ -238,7 +311,7 @@ def _cobertura(flujo, geom_wgs84, cuenca) -> float:
     return float((rio & cuenca.mascara).sum() / max(1, rio.sum()))
 
 
-def _cierre_corregido(flujo, geom_wgs84, dem, bbox, ampliaciones, avance):
+def _cierre_corregido(flujo, geom_wgs84, dem, bbox, ampliaciones, avance, rej=None):
     """Ubica la desembocadura, delimita y revisa con las reglas «Desembocadura» y «Río completo». Si fallan, repite con
     huecos más largos (`HUECOS_CORRECCION`) y se queda con el intento que no falle o, si ninguno, con el que menos falla
     (y más cauce cubre). Devuelve (punto, cuenca, cobertura, hueco usado)."""
@@ -250,19 +323,74 @@ def _cierre_corregido(flujo, geom_wgs84, dem, bbox, ampliaciones, avance):
                                                               f"{hueco * 30 / 1000:.0f} km entre tramos."))
         punto, fraccion = ubicar_desembocadura(flujo, geom_wgs84, hueco_max=hueco)
         avance.dato("desembocadura", _a_wgs84(punto.x, punto.y))
+        avance.registro(f"Desembocadura probable: lon {_a_wgs84(punto.x, punto.y)[0]:.4f}, lat "
+                        f"{_a_wgs84(punto.x, punto.y)[1]:.4f}; ahí llega el agua de {_n(punto.area_aportante_km2, 1)} km².")
         avance.paso("cuenca", "Junta todas las celdas que drenan hasta la desembocadura.")
         cuenca = terreno.delinear(flujo, punto)
         cobertura = _cobertura(flujo, geom_wgs84, cuenca)
         prueba = CuencaDeRio(cuenca, _a_wgs84(punto.x, punto.y), bbox, dem, flujo, cobertura, ampliaciones, [])
         fallas = sum(r.estado == reglas_cuenca.FALLA for r in (
             reglas_cuenca.revisar_desembocadura(prueba, geom_wgs84), reglas_cuenca.revisar_cobertura(prueba)))
+        avance.registro(f"Revisiones de la cuenca ({_n(cuenca.area_km2, 1)} km²): "
+                        + ("todas pasan." if fallas == 0 else f"{fallas} no pasan."))
         if mejor is None or (fallas, -cobertura) < (mejor[0], -mejor[3]):
             mejor = (fallas, punto, cuenca, cobertura, hueco)
         if fallas == 0:
             break
     _, punto, cuenca, cobertura, hueco = mejor
-    avance.dato("poligono", gpd.GeoSeries([cuenca.poligono], crs=CRS_TRABAJO).to_crs(CRS_GEOGRAFICO).iloc[0])
+    poligono = gpd.GeoSeries([cuenca.poligono], crs=CRS_TRABAJO).to_crs(CRS_GEOGRAFICO).iloc[0]
+    avance.dato("poligono", poligono)
+    lon, lat = _a_wgs84(punto.x, punto.y)
+    avance.evento("desembocadura", lon=lon, lat=lat)
+    if rej is not None:
+        try:
+            from estudio import proceso_visual
+            crecer = proceso_visual.imagen_cuenca(flujo, cuenca, rej)
+            avance.registro(f"La cuenca suma {_n(cuenca.celdas)} cuadros de 30 m: {_n(cuenca.area_km2, 2)} km². El agua "
+                            f"más lejana recorre {_n(crecer['recorrido_max_km'])} km hasta la desembocadura.")
+            avance.evento("cuenca", **crecer, poligono=poligono.__geo_interface__)
+        except Exception:       # dibujar es un extra: nunca debe tumbar el cálculo
+            pass
     return punto, cuenca, cobertura, hueco
+
+
+def _mostrar_relieve(avance: Avance, dem: terreno.DemPreparado):
+    """El relieve recién leído sobre el mapa. Devuelve la rejilla de longitud y latitud para las imágenes que siguen
+    (None si no se pudo dibujar: el cálculo sigue igual)."""
+    try:
+        from estudio import proceso_visual
+        with rasterio.open(dem.ruta) as src:
+            z, transform = src.read(1), src.transform
+        rej = proceso_visual.Rejilla(transform, z.shape, dem.bbox_wgs84)
+        imagen = proceso_visual.imagen_relieve(z, rej)
+        if imagen:
+            avance.registro(f"Alturas de {_n(dem.elev_min)} a {_n(dem.elev_max)} m sobre el nivel del mar; "
+                            f"{_n(dem.porcentaje_sin_dato, 1)} % de la ventana sin dato.")
+            avance.evento("imagen", id="relieve", **imagen)
+        return rej
+    except Exception:           # dibujar es un extra: nunca debe tumbar el cálculo
+        return None
+
+
+def _mostrar_flujo(avance: Avance, flujo: terreno.Flujo, rej, ventana_km2: float):
+    """Lo que hizo la preparación del relieve: hundimientos corregidos y cauces por donde corre el agua."""
+    if rej is None:
+        return
+    try:
+        from estudio import proceso_visual
+        relleno = proceso_visual.imagen_relleno(flujo, rej)
+        if relleno:
+            avance.registro(f"Preparación lista. {_n(relleno['hundimientos'])} cuadros eran hundimientos de más de 0,5 m "
+                            f"(rosado; el más hondo, {_n(relleno['profundidad_max_m'])} m): hoyos falsos del modelo donde el "
+                            f"agua quedaría atrapada. Otros {_n(relleno['planas'])} cuadros de planicie recibieron una "
+                            "pendiente mínima (azul claro) para que el agua no se quede quieta.")
+            avance.evento("imagen", id="relleno", **relleno)
+        agua = proceso_visual.red_agua(flujo, ventana_km2)
+        avance.registro(f"El agua se junta en {_n(len(agua['tramos']))} tramos de cauce (cuadros que reciben el agua de al "
+                        f"menos {_n(agua['umbral_km2'], 1)} km²).")
+        avance.evento("agua", **agua)
+    except Exception:
+        pass
 
 
 def calcular(geom_wgs84, leer_dem=terreno.leer_copernicus, carpeta: Path | None = None,
@@ -281,11 +409,17 @@ def calcular(geom_wgs84, leer_dem=terreno.leer_copernicus, carpeta: Path | None 
                                f"ventana del mapa: {ancho:.0f} × {alto:.0f} km."
                     + (f" Ampliada {ampliaciones} {'vez' if ampliaciones == 1 else 'veces'} porque la cuenca tocaba el "
                        "borde." if ampliaciones else ""))
-        dem = leer_dem(bbox, carpeta / f"dem_{ampliaciones}.tif")
+        avance.evento("ventana", bbox=list(bbox), ancho_km=round(ancho), alto_km=round(alto), ampliaciones=ampliaciones)
+        if leer_dem is terreno.leer_copernicus:
+            dem = leer_dem(bbox, carpeta / f"dem_{ampliaciones}.tif", avisar=_avisar_copernicus(avance))
+        else:
+            dem = leer_dem(bbox, carpeta / f"dem_{ampliaciones}.tif")
+        rej = _mostrar_relieve(avance, dem)
         avance.paso("preparar", "Rellena depresiones y planicies y calcula hacia dónde corre el agua en cada celda (D8) y "
                                 "cuánta llega. La primera vez de la sesión tarda más porque compila el cálculo.")
         flujo = terreno.acondicionar(dem.ruta, robusto=True)
-        punto, cuenca, cobertura, hueco = _cierre_corregido(flujo, geom_wgs84, dem, bbox, ampliaciones, avance)
+        _mostrar_flujo(avance, flujo, rej, ancho * alto)
+        punto, cuenca, cobertura, hueco = _cierre_corregido(flujo, geom_wgs84, dem, bbox, ampliaciones, avance, rej)
         if hueco != HUECO_MAX_CELDAS:
             avisos.append(f"Las revisiones del primer intento fallaron (el agua serpentea entre tramos del río del IGAC) y "
                           f"se recalculó siguiendo el agua hasta {hueco * 30 / 1000:.0f} km entre tramos.")
@@ -320,8 +454,11 @@ def cuenca_completa(geom_wgs84, avance: Avance | None = None, **kw) -> dict:
     avance.paso("afluentes", "Busca en los cauces del IGAC (dhime.ideam.gov.co, Hidrografía) afluentes que desembocan en el "
                              "río pero que el relieve no entregó a su cuenca.")
     from estudio import reglas_cuenca
-    lineas = lineas_igac(geom_wgs84)
+    avance.registro("Pidiendo al servicio de mapas del IDEAM (dhime.ideam.gov.co, Hidrografía 1:100.000 del IGAC) los cauces "
+                    "que pasan junto al río…")
+    lineas = lineas_igac(geom_wgs84, avisar=_avisar_igac(avance))
     afluentes = reglas_cuenca.afluentes_perdidos(r, geom_wgs84, lineas) if lineas is not None else None
+    _mostrar_afluentes(avance, lineas, afluentes)
     poligono, area = poligono_base, r.cuenca.area_km2
     for a in afluentes or []:
         if a.clara:
@@ -330,10 +467,17 @@ def cuenca_completa(geom_wgs84, avance: Avance | None = None, **kw) -> dict:
     opciones = _opciones(poligono_base, r.cuenca.area_km2, poligono, area, afluentes)
     avance.paso("zonificacion", "Pregunta al servicio de mapas del IDEAM (dhime.ideam.gov.co, Zonificación Hidrográfica "
                                 "2025) qué área, zona y subzona toca la cuenca.")
+    avance.registro("Preguntando al servicio de mapas del IDEAM qué subzonas hidrográficas toca la cuenca…")
     try:
-        zonas = [vars(u) for u in zonificacion(poligono)]
+        zonas = [vars(u) for u in zonificacion(poligono, avisar=lambda u, g: avance.evento(
+            "zona", nombre=u.subzona, codigo=u.cod_szh, fraccion=round(u.fraccion_cuenca, 3),
+            poligono=g.__geo_interface__))]
+        if zonas:
+            avance.registro("La cuenca toca " + ", ".join(f"{z['subzona']} ({z['fraccion_cuenca']:.0%})" for z in zonas[:4])
+                            + ".")
     except ErrorTerreno:
         zonas = None
+        avance.registro("El servicio de zonificación no respondió: se muestra la cuenca sin ella.")
     revisiones = reglas_cuenca.revisar(r, geom_wgs84, [UnidadOficial(**z) for z in zonas] if zonas else None)
     revisiones.append(reglas_cuenca.revision_afluentes(afluentes))
     avance.terminar()
@@ -346,6 +490,43 @@ def cuenca_completa(geom_wgs84, avance: Avance | None = None, **kw) -> dict:
                      [a.cuenca.poligono], crs=CRS_TRABAJO).to_crs(CRS_GEOGRAFICO).iloc[0].wkt} for a in afluentes], "elev_min": r.cuenca.elev_min,
             "elev_max": r.cuenca.elev_max, "desembocadura": r.desembocadura_wgs84, "cobertura": r.cobertura_cauce,
             "avisos": r.avisos, "zonas": zonas}
+
+
+def _avisar_igac(avance: Avance):
+    def avisar(evento, **d):
+        if evento == "reintento":
+            avance.registro(f"El servicio de mapas del IDEAM no respondió ({d['error']}, capa {d['capa']}, intento "
+                            f"{d['intento']} de {d['de']}). Espero {d['espera']} s y vuelvo a pedir.")
+        elif evento == "listas":
+            avance.registro(f"Llegaron {d['n']} cauces del IGAC junto al río.")
+        elif evento == "fallo":
+            avance.registro("El servicio no respondió tras los reintentos: se sigue sin revisar los afluentes del IGAC.")
+    return avisar
+
+
+def _mostrar_afluentes(avance: Avance, lineas, afluentes):
+    """Los cauces del IGAC junto al río y la cuenca de cada afluente que el relieve había perdido."""
+    try:
+        if lineas:
+            trazos = []
+            for _, g in lineas:
+                for l in getattr(g, "geoms", [g]):
+                    if l.geom_type == "LineString" and len(l.coords) >= 2:
+                        trazos.append([[round(y, 5), round(x, 5)] for x, y in l.coords])
+            avance.evento("lineas", trazos=trazos[:400])
+        if afluentes is None:
+            return
+        if not afluentes:
+            avance.registro("Ningún afluente del IGAC desemboca en el río y queda fuera de la cuenca.")
+        for a in afluentes:
+            poligono = None
+            if a.cuenca is not None:
+                poligono = gpd.GeoSeries([a.cuenca.poligono], crs=CRS_TRABAJO).to_crs(CRS_GEOGRAFICO).iloc[0]
+            avance.registro(f"Afluente {a.nombre}: {'se suma' if a.clara else 'no se suma'} ({a.motivo}).")
+            avance.evento("afluente", nombre=a.nombre, clara=bool(a.clara), area_km2=round(a.area_km2, 2),
+                          poligono=None if poligono is None else poligono.__geo_interface__)
+    except Exception:
+        pass
 
 
 def _opciones(poligono_base, area_base, poligono, area, afluentes) -> list[dict]:
@@ -369,7 +550,7 @@ def _opciones(poligono_base, area_base, poligono, area, afluentes) -> list[dict]
     return opciones
 
 
-def lineas_igac(geom_wgs84, margen_grados: float = 0.003, post=requests.post, reintentos: int = 4):
+def lineas_igac(geom_wgs84, margen_grados: float = 0.003, post=requests.post, reintentos: int = 4, avisar=None):
     """Cauces del IGAC (hidrografía 1:100.000) que pasan junto al río (a ~300 m), como [(nombre, línea WGS84)]: los
     afluentes que le desembocan y el propio río. Solo se pide ese corredor, no toda la cuenca (tarda mucho menos). None
     si el servicio no responde (a veces reinicia la conexión: se reintenta con espera)."""
@@ -395,8 +576,11 @@ def lineas_igac(geom_wgs84, margen_grados: float = 0.003, post=requests.post, re
                     if "error" in datos:
                         raise ValueError(datos["error"])
                     break
-                except (requests.RequestException, ValueError):
+                except (requests.RequestException, ValueError) as e:
                     datos = None
+                    if avisar:
+                        avisar("reintento", capa=capa, intento=intento + 1, de=reintentos, espera=2 * (intento + 1),
+                               error=type(e).__name__)
                     time.sleep(2 * (intento + 1))
             if datos is None:
                 return None
@@ -411,6 +595,8 @@ def lineas_igac(geom_wgs84, margen_grados: float = 0.003, post=requests.post, re
     from concurrent.futures import ThreadPoolExecutor
     with ThreadPoolExecutor(max_workers=2) as pool:
         capas = list(pool.map(una_capa, (0, 1)))
+    if avisar:
+        avisar("listas" if all(c is not None for c in capas) else "fallo", n=sum(len(c) for c in capas if c))
     return None if any(c is None for c in capas) else capas[0] + capas[1]
 
 
@@ -436,7 +622,7 @@ class UnidadOficial:
     fraccion_subzona: float   # parte de la subzona que ocupa la cuenca (0 a 1)
 
 
-def zonificacion(poligono_wgs84, capa: int = CAPA_ZONIFICACION, post=requests.post) -> list[UnidadOficial]:
+def zonificacion(poligono_wgs84, capa: int = CAPA_ZONIFICACION, post=requests.post, avisar=None) -> list[UnidadOficial]:
     """Subzonas hidrográficas del IDEAM que toca la cuenca, de la que más a la que menos área aporta. Consulta el
     servicio del IDEAM (sin clave). Lanza ErrorTerreno con un mensaje para la persona si el servicio no responde."""
     try:
@@ -467,6 +653,8 @@ def zonificacion(poligono_wgs84, capa: int = CAPA_ZONIFICACION, post=requests.po
             subzona=(p.get("nombre_szh") or "").strip(), cod_ah=int(p["cod_ah"]), cod_zh=int(p["cod_zh"]),
             cod_szh=int(p["cod_szh"]), area_km2=float(p["area_ha"]) / 100, en_cuenca_km2=dentro / 1e6,
             fraccion_cuenca=dentro / total, fraccion_subzona=dentro / sub.area if sub.area else 0.0))
+        if avisar:
+            avisar(unidades[-1], shape(f["geometry"]))
     unidades.sort(key=lambda u: -u.en_cuenca_km2)
     return unidades
 

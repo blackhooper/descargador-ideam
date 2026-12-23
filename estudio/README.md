@@ -96,3 +96,21 @@ polígono pasa a ser el área de estudio del descargador.
   cuadrados, ~18.000 km²). Un río más grande pide un punto de cierre más arriba en el estudio.
 - **Validación.** Teusacá: 359,4 km² frente a 358,24 km² del POMCA (+0,3 %), subzona Río Bogotá (2120). Siecha 50 km²,
   Neusa 428 km², ambos en la subzona Río Bogotá. Pruebas sin red: `tests/test_cuenca_rio.py`.
+
+### Ver el proceso mientras se calcula (`proceso_visual.py`, `modules/proceso_mapa.py`)
+
+El diálogo de «Calcular la cuenca de este río» no muestra una pantalla de carga: muestra el proceso real sobre el mapa.
+`cuenca_rio.Avance` guarda los eventos que el cálculo va emitiendo (numerados con `n`) y `proceso_mapa.mostrar` los
+dibuja en un componente de Streamlit v2 con Leaflet:
+
+| Paso | Qué se ve (datos reales, no una animación inventada) |
+|---|---|
+| Leer el relieve | Las teselas de 1° de Copernicus que se abren (amarillo al pedirlas, verde al abrirlas), la ventana que se lee y el relieve coloreado por altura con sombras. |
+| Preparar el relieve | En rosado los hundimientos de más de 0,5 m que el relleno corrigió, en azul claro las planicies con pendiente mínima y los cauces con el agua corriendo (los trazos van de aguas arriba hacia abajo). |
+| Ubicar la desembocadura | El punto rojo que late. |
+| Delimitar la cuenca | La cuenca crece desde la desembocadura hacia las crestas: cada celda aparece cuando el agua que cae en ella llega hasta ahí (`distancia_a_la_salida`, siguiendo el D8). |
+| Afluentes y zonificación | Los cauces del IGAC, la cuenca de cada afluente revisado (verde si se suma, amarillo si es dudoso), los reintentos al servicio del IDEAM y las subzonas oficiales. |
+
+Debajo del mapa van una explicación corta de qué pasa y por qué, y un registro con lo que se descarga y de dónde. Dibujar
+cuesta unos 2,5 s en el Teusacá (el cálculo base toma 4 s) y cualquier fallo al dibujar se ignora: el cálculo sigue.
+El navegador dice cuántos eventos lleva (`vistos`), así que las imágenes viajan una sola vez y el mapa no se recrea.

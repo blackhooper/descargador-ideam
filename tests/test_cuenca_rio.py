@@ -139,6 +139,73 @@ class AvanceVisible(unittest.TestCase):
             self.assertEqual({"ventana", "desembocadura", "poligono"}, set(datos))
 
 
+class ProcesoVisible(unittest.TestCase):
+    """Lo que se dibuja sobre el mapa mientras se calcula sale de datos reales del cálculo."""
+
+    def test_calcular_emite_los_eventos_del_proceso_en_orden(self):
+        with tempfile.TemporaryDirectory() as t:
+            dem = valle_con_afluente(Path(t) / "valle.tif")
+            a = cuenca_rio.Avance()
+            cuenca_rio.calcular(_linea_wgs84([(f, 30) for f in range(5, N - 2)]), avance=a, carpeta=Path(t),
+                                leer_dem=lambda bbox, destino: terreno.preparar_dem_propio(dem, destino, None))
+            tipos = [e["tipo"] for e in a.eventos()]
+            for esperado in ("fase", "log", "ventana", "imagen", "agua", "desembocadura", "cuenca"):
+                self.assertIn(esperado, tipos)
+            self.assertLess(tipos.index("ventana"), tipos.index("imagen"))
+            self.assertLess(tipos.index("imagen"), tipos.index("desembocadura"))
+            self.assertLess(tipos.index("desembocadura"), tipos.index("cuenca"))
+            imagenes = {e["id"] for e in a.eventos() if e["tipo"] == "imagen"}
+            self.assertEqual({"relieve", "relleno"}, imagenes)
+            self.assertEqual([e["n"] for e in a.eventos()], list(range(len(a.eventos()))))   # numerados sin huecos
+            self.assertEqual(len(a.eventos(3)), len(a.eventos()) - 3)
+
+    def test_la_cuenca_crece_desde_la_desembocadura_hacia_arriba(self):
+        from estudio import proceso_visual as pv
+        with tempfile.TemporaryDirectory() as t:
+            dem = valle_con_afluente(Path(t) / "valle.tif")
+            flujo = terreno.acondicionar(dem, robusto=True)
+            punto, _ = cuenca_rio.ubicar_desembocadura(flujo, _linea_wgs84([(f, 30) for f in range(5, N - 2)]))
+            cuenca = terreno.delinear(flujo, punto)
+            d = pv.distancia_a_la_salida(flujo, cuenca)
+            self.assertEqual(d[punto.fila, punto.columna], 0)
+            self.assertTrue((d[~cuenca.mascara] == -1).all())
+            self.assertTrue((d[cuenca.mascara] >= 0).all())
+            # aguas arriba de un cauce la distancia es mayor que en la desembocadura
+            self.assertGreater(d[10, 30], d[punto.fila - 1, 30])
+            rej = pv.Rejilla(flujo.transform, flujo.forma, terreno.rasterio.warp.transform_bounds(
+                terreno.CRS_TRABAJO, terreno.CRS_GEOGRAFICO, *rasterio.open(dem).bounds))
+            img = pv.imagen_cuenca(flujo, cuenca, rej)
+            self.assertTrue(img["png"] and img["celdas"] == cuenca.celdas)
+
+    def test_el_agua_corre_cuesta_abajo(self):
+        from estudio import proceso_visual as pv
+        with tempfile.TemporaryDirectory() as t:
+            dem = valle_con_afluente(Path(t) / "valle.tif")
+            flujo = terreno.acondicionar(dem, robusto=True)
+            red = pv.red_agua(flujo, 1.0)
+            self.assertTrue(red["tramos"])
+            z = np.asarray(flujo.dem)
+            tr = Transformer.from_crs(terreno.CRS_GEOGRAFICO, terreno.CRS_TRABAJO, always_xy=True)
+            for tramo in red["tramos"]:
+                (la0, lo0), (la1, lo1) = tramo["c"][0], tramo["c"][-1]
+                f0, c0 = rasterio.transform.rowcol(flujo.transform, *tr.transform(lo0, la0))
+                f1, c1 = rasterio.transform.rowcol(flujo.transform, *tr.transform(lo1, la1))
+                self.assertGreaterEqual(z[f0, c0], z[f1, c1])       # el primer vértice es el de aguas arriba
+
+    def test_las_teselas_de_copernicus_se_anuncian(self):
+        eventos = []
+        caja = terreno._caja_tesela("Copernicus_DSM_COG_10_N04_00_W075_00_DEM")
+        self.assertEqual(caja, ((4, -75), (5, -74)))
+
+        class Falsa:
+            def close(self):
+                pass
+        with self.assertRaises(Exception):          # sin red ni tesela: falla, pero antes avisa que se conecta
+            terreno.leer_copernicus((-74.5, 4.2, -74.4, 4.3), Path("/tmp/x.tif"), abrir=lambda url: Falsa(),
+                                    avisar=lambda ev, **d: eventos.append(ev))
+        self.assertEqual(eventos[:2], ["conectando", "abierta"])
+
+
 class Zonificacion(unittest.TestCase):
     def test_reparte_la_cuenca_entre_subzonas(self):
         cuenca = Polygon([(-74.0, 4.0), (-73.9, 4.0), (-73.9, 4.1), (-74.0, 4.1)])

@@ -84,3 +84,30 @@ def test_el_mapa_se_dibuja_con_cuerpos_con_y_sin_nombre():
                  ("laguna", "Laguna X", Polygon([(.5, .5), (.5, .6), (.6, .6)]))]
     html = map_view.mapa_cuerpos_de_agua(ZONA, entidades).get_root().render()
     assert "Quebrada A" in html and "Laguna X" in html
+
+
+def test_el_servidor_inestable_se_reintenta_y_el_mensaje_dice_la_causa(monkeypatch):
+    import requests
+    llamadas = []
+
+    class Resp:
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {"features": []}
+
+    def get(url, params=None, timeout=None):
+        llamadas.append(url)
+        if len(llamadas) < c.INTENTOS:
+            raise requests.Timeout("lento")
+        return Resp()
+
+    monkeypatch.setattr(c.requests, "get", get)
+    monkeypatch.setattr(c.time, "sleep", lambda s: None)
+    assert c._pedir("http://x", {}) == {"features": []} and len(llamadas) == c.INTENTOS
+
+    c._lista_municipios.cache_clear()
+    monkeypatch.setattr(c.requests, "get", lambda *a, **k: (_ for _ in ()).throw(requests.Timeout("lento")))
+    with pytest.raises(c.ErrorBusqueda, match="tiempo agotado"):
+        c.departamentos()

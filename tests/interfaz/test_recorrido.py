@@ -217,3 +217,21 @@ def test_historia_de_la_estacion_en_la_ficha(pagina):
     assert "La bitácora del IDEAM empieza en 2018" in texto
     pagina.get_by_role("button", name="Ocultar historia").click()
     pagina.get_by_role("button", name="Ver historia de la estación").wait_for()
+
+def test_cuerpos_de_agua_de_un_municipio_se_ven_con_o_sin_nombre(pagina):
+    pagina.click(".st-key-ir_mapa button")
+    pagina.wait_for_selector('[data-y2k-menu="dibujo"]:visible', timeout=30000)
+    pagina.locator('[data-y2k-menu="dibujo"]:visible').click()
+    pagina.locator("[data-y2k-buscar-rio]:visible").first.click()
+    dialogo = pagina.locator('[data-testid="stDialog"]')
+    dialogo.get_by_role("tab", name="Por departamento o municipio").click()
+    dialogo.get_by_role("combobox", name="Departamento").click()
+    pagina.get_by_role("option", name="Cundinamarca").click()
+    dialogo.get_by_role("combobox", name="Municipio").click()
+    pagina.get_by_role("option", name="Tabio").click()
+    dialogo.locator(".st-key-zona_mostrar button").click()
+    dialogo.get_by_text("con nombre").first.wait_for(timeout=30000)
+    assert "2 río o quebrada (1 con nombre)" in dialogo.inner_text()
+    dialogo.locator(".st-key-usar_zona button").click()
+    pagina.wait_for_selector('[data-testid="stDialog"]', state="detached", timeout=20000)
+    pagina.wait_for_selector(".st-key-preparar button:visible:not([disabled])", timeout=60000)   # ya hay area

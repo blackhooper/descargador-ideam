@@ -197,6 +197,42 @@ def mapa_previa(geom):
     return m
 
 
+def mapa_cuerpos_de_agua(limite, entidades):
+    """Mapa (satelite) del limite de un departamento o municipio con los cuerpos de agua de dentro: los que tienen nombre
+    en azul fuerte y con su nombre al pasar el cursor, los que no, mas finos y claros. Lienzo (canvas) porque pueden ser miles."""
+    minx, miny, maxx, maxy = limite.bounds
+    m = folium.Map(tiles=None, zoom_control=True, scrollWheelZoom=False, attributionControl=False, prefer_canvas=True)
+    esri = "https://server.arcgisonline.com/ArcGIS/rest/services/{}/MapServer/tile/{{z}}/{{y}}/{{x}}"
+    folium.TileLayer(tiles=esri.format("World_Imagery"), attr=ATRIB_ESRI_SATELITE).add_to(m)
+    folium.TileLayer(tiles=esri.format("Reference/World_Boundaries_and_Places"), attr=ATRIB_ESRI_NOMBRES,
+                     max_native_zoom=19).add_to(m)
+    folium.GeoJson(limite.__geo_interface__, interactive=False,
+                   style_function=lambda _: {"color": "#ffffff", "weight": 2, "dashArray": "6 5", "fillOpacity": 0}).add_to(m)
+
+    def piezas(con_nombre):
+        feats = []
+        for tipo, nombre, geom in entidades:
+            if (nombre is not None) != con_nombre:
+                continue
+            for g in (g for g in getattr(geom, "geoms", [geom]) for g in getattr(g, "geoms", [g])):
+                feats.append({"type": "Feature", "properties": {"nombre": nombre or "", "tipo": tipo},
+                              "geometry": g.__geo_interface__})
+        return feats
+
+    for con_nombre, color, grosor in ((False, "#8fd0ff", 1.5), (True, "#2f9bff", 3.5)):
+        feats = piezas(con_nombre)
+        if not feats:
+            continue
+        opciones = {"style_function": lambda _, c=color, w=grosor: {"color": c, "weight": w, "fillOpacity": .45}}
+        if con_nombre:
+            opciones["tooltip"] = folium.GeoJsonTooltip(fields=["nombre"], labels=False, sticky=True)
+        else:
+            opciones["interactive"] = False
+        folium.GeoJson({"type": "FeatureCollection", "features": feats}, **opciones).add_to(m)
+    m.fit_bounds([[miny, minx], [maxy, maxx]], padding=(10, 10))
+    return m
+
+
 def cuenca_desde_dibujos(dibujos):
     """GeoDataFrame con los poligonos dibujados en el mapa (None si no hay)."""
     geoms = []

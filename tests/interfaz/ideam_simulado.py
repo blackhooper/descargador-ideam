@@ -15,7 +15,7 @@ import time
 import openpyxl
 from PIL import Image
 
-from modules import buscador_lugares, buscador_rios, dhime_enriquecimiento, ideam_downloader, terreno
+from modules import buscador_lugares, buscador_rios, cuerpos_agua, dhime_enriquecimiento, ideam_downloader, terreno
 
 ESPERA_BLOQUE = float(os.environ.get("SIMULADO_ESPERA", "0.3"))
 ESPERA_API = float(os.environ.get("SIMULADO_API", "0.2"))
@@ -161,6 +161,26 @@ def _hidrografia(capa, where):
     return [{"properties": {"nombre_geografico": "Río Teusacá"}, "geometry": linea}], False
 
 
+def _servicio_zonas(url, params):
+    """Municipios y hidrografia del IDEAM de mentira: Cundinamarca con un municipio (Tabio) que tiene un rio sin nombre y
+    una quebrada con nombre."""
+    if "Municipios" in url:
+        if params.get("returnGeometry") == "false":
+            return {"features": [{"attributes": {"nom_mpio": "Tabio", "nom_dpto": "Cundinamarca", "num_dane": "25785"}}]}
+        cuadro = {"type": "Polygon", "coordinates": [[[-74.12, 4.90], [-74.12, 5.0], [-74.03, 5.0], [-74.03, 4.90],
+                                                       [-74.12, 4.90]]]}
+        return {"features": [{"type": "Feature", "properties": {}, "geometry": cuadro}]}
+    if params.get("returnCountOnly"):
+        return {"count": 2}
+    if "/0/" not in url:
+        return {"features": []}
+    return {"features": [
+        {"type": "Feature", "properties": {"nombre_geografico": "Quebrada La Honda"},
+         "geometry": {"type": "LineString", "coordinates": [[-74.10, 4.92], [-74.07, 4.95]]}},
+        {"type": "Feature", "properties": {"nombre_geografico": None},
+         "geometry": {"type": "LineString", "coordinates": [[-74.08, 4.97], [-74.05, 4.93]]}}]}
+
+
 LUGARES = {"zipaquira": [{"nombre": "Zipaquirá, Cundinamarca, Colombia", "lat": 5.0235, "lon": -74.004, "tipo": "town", "zoom": 12},
                          {"nombre": "Zipaquirá (vereda), Boyacá, Colombia", "lat": 5.6, "lon": -73.0, "tipo": "hamlet", "zoom": 14}]}
 
@@ -185,5 +205,6 @@ def instalar():
     ideam_downloader.registrar_descargas_ideam = lambda *a, **k: None
     terreno._tile = _tesela
     buscador_rios._consultar = _hidrografia
+    cuerpos_agua._pedir = _servicio_zonas
     buscador_lugares.buscar = buscar_lugar
     dhime_enriquecimiento.cargar_tablas = _tablas

@@ -13,7 +13,7 @@ from streamlit_searchbox import st_searchbox
 
 from modules import (buscador_rios, escaner, estilo, geo_input, geo_utils, map_view, ideam_catalog, ideam_parameters,
                      ideam_downloader, idioma, logica, mapa_huecos, tabla_consolidada, panel_estadisticas, terreno, acceso, herramientas, guion,
-                     trabajo, buscador_lugares)
+                     trabajo, buscador_lugares, cuerpos_agua)
 from modules.calidad import CLASES_CALIDAD, filtrar_descargables, clasificar_calidad
 from modules.idioma import tr
 
@@ -32,7 +32,7 @@ ss = st.session_state
 _q = st.query_params
 for clave, valor in {"paso": "parametros", "vista": "2D", "cuenca": None, "version_mapa": 0, "version_subida": 0,
                      "estacion_sel": None, "_prev_sel": {}, "consulta": None, "descarga": None, "trabajo": None,
-                     "excluidas": set(), "version_lista": 0, "subida_abierta": False, "rio_abierto": False, "version_rio": 0,
+                     "excluidas": set(), "version_lista": 0, "subida_abierta": False, "rio_abierto": False, "version_rio": 0, "zona_vista": None,
                      "saltos": 0, "vista_dev": "descargador",
                      "tema": _q.get("tema") if _q.get("tema") in estilo.TEMAS else "sistema",
                      "contraste": _q.get("contraste") if _q.get("contraste") in estilo.CONTRASTES else "sistema",
@@ -734,8 +734,97 @@ def _sugerencias(texto):
     return literal + [(f"{n} · {tr(buscador_rios.TIPOS[t])}", (n, t)) for n, t in buscador_rios.sugerir(texto)]
 
 
+@st.cache_data(ttl=3600, show_spinner=False)
+def _lista_departamentos():
+    return cuerpos_agua.departamentos()
+
+
+@st.cache_data(ttl=3600, show_spinner=False)
+def _lista_municipios(departamento):
+    return cuerpos_agua.municipios(departamento)
+
+
+@st.cache_data(ttl=3600, show_spinner=False)
+def _cuerpos_de_zona(departamento, municipio):
+    """(limite, entidades, truncado, incompleta) de un departamento o municipio (una hora en memoria)."""
+    area = cuerpos_agua.limite(departamento, municipio)
+    return (area, *cuerpos_agua.cuerpos_de_agua(area))
+
+
+def _rio_por_zona():
+    """Pestana «Por departamento o municipio»: todos los cuerpos de agua dentro del limite, tengan nombre o no, para
+    ubicar nacimientos de rios."""
+    st.html('<p class="y2k-hint">' + tr("Elige un departamento o un municipio y mira todos los cuerpos de agua de adentro, "
+                                        "tengan nombre o no. Sirve para ubicar el nacimiento de un río.") + '</p>')
+    try:
+        deps = _lista_departamentos()
+    except buscador_rios.ErrorBusqueda as e:
+        st.error(str(e))
+        return
+    dep = st.selectbox(tr("Departamento"), deps, index=None, placeholder=tr("Elige un departamento"), key="zona_dep")
+    if not dep:
+        return
+    try:
+        mpios = _lista_municipios(dep)
+    except buscador_rios.ErrorBusqueda as e:
+        st.error(str(e))
+        return
+    opciones = [cuerpos_agua.TODOS] + [c for c, _ in mpios]
+    nombres = {c: n for c, n in mpios} | {cuerpos_agua.TODOS: tr("Todo el departamento")}
+    mun = st.selectbox(tr("Municipio"), opciones, format_func=nombres.get, key=f"zona_mun_{dep}")
+    zona = (dep, mun)
+    if ss.zona_vista != zona:
+        if mun == cuerpos_agua.TODOS:
+            st.caption(tr("Un departamento entero trae muchísimos tramos y tarda más: si ya sabes el municipio, elígelo."))
+        if st.button(tr("Mostrar los cuerpos de agua"), type="primary", width="stretch", key="zona_mostrar",
+                     icon=":material/water:"):
+            ss.zona_vista = zona
+            st.rerun(scope="fragment")
+        return
+    try:
+        with st.spinner(tr("Buscando los cuerpos de agua en la hidrografía del IDEAM…")):
+            area, entidades, truncado, incompleta = _cuerpos_de_zona(dep, mun)
+    except buscador_rios.ErrorBusqueda as e:
+        st.error(str(e))
+        return
+    if incompleta:
+        st.warning(tr("El servicio del IDEAM no respondió del todo: puede faltar algún resultado. Vuelve a intentarlo."))
+    if truncado:
+        st.warning(tr("Hay más tramos de los que se pueden mostrar de una vez: se muestran los primeros. "
+                      "Elige un municipio para ver todos."))
+    if not entidades:
+        st.info(tr("No hay cuerpos de agua dentro de esta zona en la hidrografía del IDEAM."))
+        return
+    cuenta = cuerpos_agua.resumen(entidades)
+    partes = [f"{total:,} {tr(buscador_rios.TIPOS[t]).lower()} ({con:,} {tr('con nombre')})".replace(",", ".")
+              for t, (total, con) in cuenta.items()]
+    st.html(f'<p class="y2k-hint"><b>{escape(" · ".join(partes))}</b></p>')
+    st_folium(map_view.mapa_cuerpos_de_agua(area, entidades), key=f"zona_mapa_{dep}_{mun}", height=320,
+              use_container_width=True, returned_objects=[])
+    st.html('<p class="y2k-hint">' + tr("En azul fuerte, los que tienen nombre (pasa el cursor para verlo); en azul claro, "
+                                         "los que no. Hidrografía 1:100.000 del IGAC, publicada por el IDEAM.")
+            + " " + tr("Mapa: Esri, Maxar, Earthstar Geographics, HERE, Garmin y OpenStreetMap.") + '</p>')
+    if st.button(tr("Usar esta zona como área"), width="stretch", key="usar_zona", icon=":material/check:"):
+        import geopandas as gpd
+        ss.cuenca = gpd.GeoDataFrame(geometry=[area], crs="EPSG:4326")
+        _quitar_filtro_mapa()
+        ss.version_mapa += 1
+        ss.estacion_sel = None
+        ss.excluidas = set()
+        ss.rio_abierto = False
+        st.rerun()
+
+
 @st.dialog(tr("Buscar un río, laguna o embalse"), width="medium", on_dismiss=_cerrar_rio)
 def dialogo_rio():
+    por_nombre, por_zona = st.tabs([tr("Por nombre"), tr("Por departamento o municipio")])
+    with por_nombre:
+        _rio_por_nombre()
+    with por_zona:
+        _rio_por_zona()
+
+
+def _rio_por_nombre():
     st.html('<p class="y2k-hint">' + tr("Empieza a escribir el nombre y elige una opción. Ej.: Teusacá, Bogotá, Tota") + '</p>')
     # opciones a cada letra (sin tocar el IDEAM: salen del indice local); al elegir una se trae su geometria
     elegida = st_searchbox(_sugerencias, placeholder=tr("Nombre del río, laguna, ciénaga o embalse"),

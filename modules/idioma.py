@@ -306,6 +306,36 @@ EN = {
     "Subir un archivo": "Upload a file",
     "Buscar un río": "Search for a river",
     "Buscando en la hidrografía del IDEAM…": "Searching the IDEAM hydrography…",
+    "En azul fuerte, los que tienen nombre (pasa el cursor para verlo); en azul claro, los que no. Hidrografía 1:100.000 del IGAC, publicada por el IDEAM.":
+        "Strong blue: those with a name (hover to see it); light blue: those without. IGAC 1:100,000 hydrography, published by IDEAM.",
+    "con nombre":
+        "named",
+    "No hay cuerpos de agua dentro de esta zona en la hidrografía del IDEAM.":
+        "There are no water bodies inside this area in the IDEAM hydrography.",
+    "Hay más tramos de los que se pueden mostrar de una vez: se muestran los primeros. Elige un municipio para ver todos.":
+        "There are more segments than can be shown at once: the first ones are shown. Pick a municipality to see them all.",
+    "Buscando los cuerpos de agua en la hidrografía del IDEAM…":
+        "Searching for water bodies in the IDEAM hydrography…",
+    "Mostrar los cuerpos de agua":
+        "Show the water bodies",
+    "Un departamento entero trae muchísimos tramos y tarda más: si ya sabes el municipio, elígelo.":
+        "A whole department has a huge number of segments and takes longer: if you know the municipality, pick it.",
+    "Todo el departamento":
+        "Whole department",
+    "El IDEAM no devolvió el límite de esa zona.":
+        "IDEAM did not return the boundary of that area.",
+    "No se pudo consultar el límite en el IDEAM. Inténtalo de nuevo.":
+        "Could not fetch the boundary from IDEAM. Try again.",
+    "No se pudo consultar la lista de municipios del IDEAM. Inténtalo de nuevo.":
+        "Could not fetch the list of municipalities from IDEAM. Try again.",
+    "No se pudo consultar la lista de departamentos del IDEAM. Inténtalo de nuevo.":
+        "Could not fetch the list of departments from IDEAM. Try again.",
+    "Elige un departamento o un municipio y mira todos los cuerpos de agua de adentro, tengan nombre o no. Sirve para ubicar el nacimiento de un río.":
+        "Pick a department or municipality and see every water body inside it, named or not. Useful to locate where a river starts.",
+    "Por departamento o municipio":
+        "By department or municipality",
+    "Por nombre":
+        "By name",
     "El servicio del IDEAM no respondió del todo: puede faltar algún resultado. Vuelve a intentarlo.":
         "The IDEAM service did not fully respond: some results may be missing. Try again.",
     "Mapa: Esri, Maxar, Earthstar Geographics, HERE, Garmin y OpenStreetMap.": "Map: Esri, Maxar, Earthstar Geographics, HERE, Garmin and OpenStreetMap.",

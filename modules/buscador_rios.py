@@ -142,7 +142,6 @@ def candidatos(texto, entidades):
         if not geom.is_empty and all(p in norm for p in buscadas):
             por_nombre.setdefault((norm, tipo), {"nombre": nombre, "piezas": []})["piezas"].append(
                 {"geom": geom, "tipo": tipo})
-    consulta = " ".join(buscadas)
     salida = []
     for (norm, tipo), datos in por_nombre.items():
         for grupo in _agrupar(datos["piezas"]):
@@ -151,8 +150,20 @@ def candidatos(texto, entidades):
             salida.append({"nombre": datos["nombre"], "tipo": tipo, "geom": geom, "norm": norm,
                            "tamano": _longitud_km(geom) if lineas else _area_km2(geom), "es_linea": lineas,
                            "centro": (geom.representative_point().y, geom.representative_point().x)})
-    salida.sort(key=lambda c: (c["norm"] != consulta, c["norm"].replace("rio ", "", 1) != consulta, -c["tamano"]))
-    return salida[:MAX_CANDIDATOS]
+    return ordenar(salida, texto)
+
+
+def ordenar(cands, texto):
+    """Candidatos en orden: primero el nombre igual al escrito (con o sin «rio»), luego los mas grandes; con tope."""
+    consulta = " ".join(palabras(texto))
+    return sorted(cands, key=lambda c: (c["norm"] != consulta, c["norm"].replace("rio ", "", 1) != consulta,
+                                        -c["tamano"]))[:MAX_CANDIDATOS]
+
+
+def unir(texto, *respuestas):
+    """Junta varias respuestas de `buscar` (primero los rios, luego las demas capas) en una sola, ya ordenada."""
+    cands = [c for r in respuestas for c in r[0]]
+    return ordenar(cands, texto), any(r[1] for r in respuestas), any(r[2] for r in respuestas)
 
 
 @lru_cache(maxsize=1)

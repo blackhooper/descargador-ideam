@@ -158,3 +158,12 @@ def test_buscar_con_tipo_solo_consulta_esas_capas_y_con_exacto_descarta_parecido
     cands, _, _ = b.buscar("Río Negro", ("drenaje",), exacto=True)
     assert sorted(llamadas) == [0, 1]
     assert {c["nombre"] for c in cands} == {"Río Negro"}
+
+
+def test_unir_pone_primero_los_rios_con_el_nombre_pedido_y_junta_los_avisos():
+    rio = b.candidatos("tota", [("drenaje", "Río Tota", _linea(-73, 5, -73, 5.1))])
+    laguna = b.candidatos("tota", [("laguna", "Laguna de Tota", Polygon([(-72.9, 5.5), (-72.9, 5.6), (-72.8, 5.6),
+                                                                         (-72.8, 5.5)]))])
+    cands, truncado, incompleta = b.unir("tota", (rio, False, False), (laguna, True, True))
+    assert [c["nombre"] for c in cands] == ["Río Tota", "Laguna de Tota"]      # el nombre igual a «tota» (rio) primero
+    assert truncado and incompleta

@@ -74,6 +74,29 @@ class Calculo(unittest.TestCase):
             self.assertTrue(r.poligono_wgs84().contains(linea.interpolate(.5, normalized=True)))
 
 
+class AvanceVisible(unittest.TestCase):
+    def test_los_pasos_se_marcan_en_orden_y_al_repetir_uno_los_siguientes_vuelven_a_pendiente(self):
+        a = cuenca_rio.Avance()
+        a.paso("relieve", "descargando")
+        a.paso("preparar")
+        pasos, _, _ = a.instantanea()
+        self.assertEqual([p["estado"] for p in pasos], ["hecho", "activo", "pendiente", "pendiente", "pendiente"])
+        a.paso("relieve", "ampliada")           # la cuenca tocó el borde: se vuelve a leer
+        pasos, _, _ = a.instantanea()
+        self.assertEqual([p["estado"] for p in pasos], ["activo", "pendiente", "pendiente", "pendiente", "pendiente"])
+        a.terminar()
+        self.assertTrue(all(p["estado"] == "hecho" for p in a.instantanea()[0]))
+
+    def test_calcular_informa_la_ventana_la_desembocadura_y_la_cuenca(self):
+        with tempfile.TemporaryDirectory() as t:
+            dem = valle_con_afluente(Path(t) / "valle.tif")
+            a = cuenca_rio.Avance()
+            cuenca_rio.calcular(_linea_wgs84([(f, 30) for f in range(5, N - 2)]), avance=a, carpeta=Path(t),
+                                leer_dem=lambda bbox, destino: terreno.preparar_dem_propio(dem, destino, None))
+            _, datos, _ = a.instantanea()
+            self.assertEqual({"ventana", "desembocadura", "poligono"}, set(datos))
+
+
 class Zonificacion(unittest.TestCase):
     def test_reparte_la_cuenca_entre_subzonas(self):
         cuenca = Polygon([(-74.0, 4.0), (-73.9, 4.0), (-73.9, 4.1), (-74.0, 4.1)])

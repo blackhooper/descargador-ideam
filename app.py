@@ -824,22 +824,48 @@ def _rio_por_zona():
         st.rerun()
 
 
-@st.cache_data(ttl=3600, show_spinner=False, max_entries=6)
-def _cuenca_del_rio(wkt):
-    """Cuenca propia de un rio (Copernicus 30 m) y la zonificacion hidrografica oficial a la que pertenece. Devuelve solo
-    datos simples (cabe en la cache); si el servicio de zonificacion falla, `zonas` queda en None y la cuenca se muestra
-    igual. Importa el estudio al usarse: carga pysheds y numba, que el resto de la app no necesita."""
+@st.cache_resource
+def _registro_cuencas():
+    """Trabajos de cuenca en segundo plano (y el avance de cada uno). Viven en el servidor: si se cierra el dialogo y se
+    vuelve a abrir, el calculo sigue ahi o ya esta listo."""
+    from estudio import trabajos
+    return {"trabajos": trabajos.Trabajos(maximo=6), "avances": {}}
+
+
+def _lanzar_cuenca(clave, wkt):
+    """Arranca (o recupera) el calculo de la cuenca de un rio. Devuelve (trabajo, avance)."""
     from shapely import wkt as _wkt
     from estudio import cuenca_rio
-    r = cuenca_rio.calcular(_wkt.loads(wkt))
-    poligono = r.poligono_wgs84()
-    try:
-        zonas = [vars(u) for u in cuenca_rio.zonificacion(poligono)]
-    except cuenca_rio.ErrorTerreno:
-        zonas = None
-    return {"poligono": poligono.wkt, "area_km2": r.cuenca.area_km2, "elev_min": r.cuenca.elev_min,
-            "elev_max": r.cuenca.elev_max, "desembocadura": r.desembocadura_wgs84, "cobertura": r.cobertura_cauce,
-            "avisos": r.avisos, "zonas": zonas}
+    from estudio.terreno import ErrorTerreno
+    reg = _registro_cuencas()
+    t = reg["trabajos"].obtener(clave)
+    if t is None or t.estado == "error":
+        avance = cuenca_rio.Avance()
+        reg["avances"][clave] = avance
+        t = reg["trabajos"].iniciar(
+            clave, lambda: cuenca_rio.cuenca_completa(_wkt.loads(wkt), avance),
+            lambda e: str(e) if isinstance(e, ErrorTerreno) else "No se pudo calcular la cuenca ahora. Inténtalo de nuevo "
+                                                                  "en un momento.")
+    return t, reg["avances"].setdefault(clave, cuenca_rio.Avance())
+
+
+def _avance_de_la_cuenca(t, avance, elegido):
+    """Mientras el calculo corre: los pasos con su detalle (que se descarga y de donde), el tiempo y un mapa que va
+    mostrando la ventana de relieve, la desembocadura y la cuenca apenas existen. Vuelve a dibujar cada segundo."""
+    from shapely import wkt as _wkt
+    pasos, datos, segundos = avance.instantanea()
+    marca = {"pendiente": "○", "activo": "✱", "hecho": "✓"}
+    filas = []
+    for p in pasos:
+        detalle = (f'<br><span class="y2k-hint">{escape(tr(p["detalle"]))}</span>' if p["estado"] == "activo" and p["detalle"] else "")
+        tiempo = f' · {p["segundos"]:.0f} s' if p["estado"] != "pendiente" and p["segundos"] >= 1 else ""
+        filas.append(f'<div style="opacity:{1 if p["estado"] != "pendiente" else .55}">{marca[p["estado"]]} '
+                     f'<b>{escape(tr(p["titulo"]))}</b>{tiempo}{detalle}</div>')
+    st.html('<div>' + "".join(filas) + f'<p class="y2k-hint">{tr("Lleva {s} s. Puedes cerrar esta ventana: el cálculo sigue.", s=f"{segundos:.0f}")}</p></div>')
+    cuenca, ventana = datos.get("poligono"), datos.get("ventana")
+    st_folium(map_view.mapa_previa(elegido["geom"], cuenca, datos.get("desembocadura"), ventana),
+              key=f"rio_avance_mapa_{len(datos)}_{bool(cuenca)}_{round(sum(ventana), 4) if ventana else 0}", height=260,
+              use_container_width=True, returned_objects=[])
 
 
 def _decimal(x, n=1):
@@ -862,16 +888,17 @@ def _cuenca_del_rio_panel(elegido):
                                               "desembocadura del río y dice a qué zona hidrográfica del IDEAM pertenece. "
                                               "Puede tardar hasta un minuto.") + '</p>')
         return None
-    from estudio.terreno import ErrorTerreno
-    try:
-        with st.spinner(tr("Calculando la cuenca con el relieve…")):
-            r = _cuenca_del_rio(elegido["geom"].wkt)
-    except ErrorTerreno as e:
-        st.error(tr(str(e)))
+    t, avance = _lanzar_cuenca(clave, elegido["geom"].wkt)
+    if t.estado == "cargando":
+        _avance_de_la_cuenca(t, avance, elegido)
+        time.sleep(1)
+        st.rerun(scope="fragment")
+    if t.estado == "error":
+        st.error(tr(t.error))
+        if st.button(tr("Reintentar"), key="reintentar_cuenca_rio", icon=":material/refresh:"):
+            st.rerun(scope="fragment")
         return None
-    except Exception:
-        st.error(tr("No se pudo calcular la cuenca ahora. Inténtalo de nuevo en un momento."))
-        return None
+    r = t.resultado
     cuenca = _wkt.loads(r["poligono"])
     st_folium(map_view.mapa_previa(elegido["geom"], cuenca, r["desembocadura"]), key=f"rio_cuenca_mapa_{clave}",
               height=300, use_container_width=True, returned_objects=[])

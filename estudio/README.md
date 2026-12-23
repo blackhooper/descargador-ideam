@@ -114,3 +114,11 @@ dibuja en un componente de Streamlit v2 con Leaflet:
 Debajo del mapa van una explicación corta de qué pasa y por qué, y un registro con lo que se descarga y de dónde. Dibujar
 cuesta unos 2,5 s en el Teusacá (el cálculo base toma 4 s) y cualquier fallo al dibujar se ignora: el cálculo sigue.
 El navegador dice cuántos eventos lleva (`vistos`), así que las imágenes viajan una sola vez y el mapa no se recrea.
+
+### Menos espera en «Preparar el relieve»
+
+El tiempo de ese paso (~37 s con el Tunjuelito) era compilación de numba (pysheds y nuestras funciones), no cálculo:
+con el código ya compilado tarda ~1 s. `estudio/calentar.py` compila en un hilo al abrir el buscador (solo
+desarrolladores), con un valle sintético de 80×80, así que la primera cuenca ya no espera. El resultado es el mismo
+código. Si aun así se pide una cuenca mientras compila, el registro lo dice. El paso muestra ahora segundos reales por
+etapa (relleno, dirección D8, acumulación) y tres imágenes: relleno, dirección del agua y acumulación.

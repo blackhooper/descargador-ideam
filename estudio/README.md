@@ -91,7 +91,9 @@ polígono pasa a ser el área de estudio del descargador.
   acumulación, esa celda es del río receptor y el recorrido termina antes. Los huecos de la línea (hasta ~3 km) se saltan.
   Si la ventana recorta al receptor y solo parece 2 o 3 veces mayor, rige un segundo corte: la acumulación no puede pasar de
   1,5 veces la máxima de la línea del río (`TOPE_ACUMULACION_RIO`). Sin él, el Cravo Sur cerraba dentro del Meta (11.784 km²
-  en vez de 4.716; prueba a ciegas, 41,1 % → 89,9 %). Los cauces del IGAC se piden por identificador y con plazo total de 3 minutos.
+  en vez de 4.716; prueba a ciegas, 41,1 % → 89,9 %). En llanura sale un aviso («Tramo bajo llano», `reglas_cuenca.revisar_llanura`): si los últimos 20 km del río bajan menos de
+  0,8 m por km, el límite oficial puede incluir terreno que el relieve manda a otro río (Cravo Sur: 249 km² que drenan al Meta).
+  Los cauces del IGAC se piden por identificador y con plazo total de 3 minutos.
 - **Planicies.** Con el relleno de pysheds quedan pozos aislados en la sabana de Bogotá y la cuenca del Teusacá se cortaba
   en 337 km². Para esto se usa `acondicionar(..., robusto=True)`: relleno con pendiente mínima (Priority-Flood + epsilon,
   Barnes et al., 2014a), que no deja pozos.

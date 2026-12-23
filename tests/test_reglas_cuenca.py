@@ -36,6 +36,24 @@ class Reglas(unittest.TestCase):
         self.assertEqual(e["Sin bordes cortados"], rc.PASA if not self.r.cuenca.cortada else rc.FALLA)
         self.assertEqual(e["Desembocadura"], rc.PASA)
 
+    def test_el_aviso_de_llanura_sale_solo_con_el_tramo_bajo_llano(self):
+        from unittest import mock
+        with mock.patch.object(rc, "pendiente_tramo_bajo", return_value=0.00056):
+            rev = rc.revisar_llanura(self.r, self.linea)
+        self.assertEqual((rev.regla, rev.estado), ("Tramo bajo llano", rc.AVISA))
+        self.assertIn("0,6 m por km", rev.mensaje)
+        self.assertIn("drena a otro río", rev.mensaje)
+        for pendiente in (0.0012, 0.01, None):         # Teusacá, un río de montaña, un río corto
+            with mock.patch.object(rc, "pendiente_tramo_bajo", return_value=pendiente):
+                self.assertIsNone(rc.revisar_llanura(self.r, self.linea))
+                self.assertNotIn("Tramo bajo llano", self.estados(rc.revisar(self.r, self.linea)))
+        with mock.patch.object(rc, "pendiente_tramo_bajo", return_value=0.0004):
+            self.assertEqual(self.estados(rc.revisar(self.r, self.linea))["Tramo bajo llano"], rc.AVISA)
+
+    def test_la_pendiente_del_tramo_bajo_se_mide_sobre_el_relieve(self):
+        pendiente = rc.pendiente_tramo_bajo(self.r, self.linea)
+        self.assertTrue(pendiente is None or pendiente > 0)      # el valle sintético mide menos de 20 km: puede no haber
+
     def test_cobertura_baja_falla_y_media_avisa(self):
         import copy
         r = copy.copy(self.r)

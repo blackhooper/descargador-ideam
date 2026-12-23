@@ -183,10 +183,47 @@ def revisar_oficial(r: cuenca_rio.CuencaDeRio, unidades: list[cuenca_rio.UnidadO
     return out
 
 
+LLANURA_TRAMO_KM = 20.0              # se mide la pendiente de los últimos 20 km del río dibujado
+LLANURA_PENDIENTE_MAX = 0.0008       # 0,8 m por km: por debajo, el tramo bajo es llanura (Cravo Sur 0,56; Teusacá 1,2; Risaralda 2,8)
+LLANURA_MIN_CELDAS = 10
+
+
+def pendiente_tramo_bajo(r: cuenca_rio.CuencaDeRio, geom_wgs84) -> float | None:
+    """Pendiente (m/m) de los últimos `LLANURA_TRAMO_KM` km del río dibujado antes de la desembocadura, ajustada sobre
+    las elevaciones del modelo de las celdas del cauce (distancia en línea recta a la desembocadura, un poco menor que
+    la del cauce: la pendiente sale algo mayor, no menor). None si el río dibujado cubre menos de ese tramo."""
+    flujo = r.flujo
+    celdas = cuenca_rio.mascara_del_rio(flujo, geom_wgs84, 0)
+    filas, cols = np.nonzero(celdas & r.cuenca.mascara)
+    if len(filas) < LLANURA_MIN_CELDAS:
+        return None
+    x, y = rasterio.transform.xy(flujo.transform, filas, cols)
+    d = np.hypot(np.asarray(x) - r.cuenca.punto.x, np.asarray(y) - r.cuenca.punto.y)
+    z = np.asarray(flujo.dem, dtype="float64")[filas, cols]
+    cerca = (d <= LLANURA_TRAMO_KM * 1000) & np.isfinite(z)
+    if cerca.sum() < LLANURA_MIN_CELDAS or d.max() < 0.8 * LLANURA_TRAMO_KM * 1000:
+        return None
+    return float(np.polyfit(d[cerca], z[cerca], 1)[0])
+
+
+def revisar_llanura(r: cuenca_rio.CuencaDeRio, geom_wgs84) -> Revision | None:
+    """Regla 10. Aviso, solo cuando el tramo bajo del río es llano: en llanura el relieve casi no marca la divisoria y el
+    límite oficial puede incluir terreno que, según el relieve, drena a otro río. Se vio con el Cravo Sur (prueba a ciegas:
+    faltaban 249 km² de llanura que el relieve y el IGAC mandan al Meta). None si el tramo no es llano."""
+    pendiente = pendiente_tramo_bajo(r, geom_wgs84)
+    if pendiente is None or pendiente >= LLANURA_PENDIENTE_MAX:
+        return None
+    return Revision("Tramo bajo llano", AVISA,
+                    f"Los últimos {LLANURA_TRAMO_KM:.0f} km del río bajan {f'{pendiente * 1000:.1f}'.replace('.', ',')} m por km. En una llanura así "
+                    "el relieve casi no marca dónde termina la cuenca: el límite oficial puede incluir terreno que, según el "
+                    "relieve, drena a otro río. Esta cuenca puede salir algo más corta que la oficial.")
+
+
 def revisar(r: cuenca_rio.CuencaDeRio, geom_wgs84, unidades=None, area_oficial_km2=None) -> list[Revision]:
-    """Todas las revisiones de una cuenca de río (reglas 1 a 4)."""
+    """Todas las revisiones de una cuenca de río (reglas 1 a 4 y el aviso de llanura)."""
+    llanura = revisar_llanura(r, geom_wgs84)
     return [revisar_desembocadura(r, geom_wgs84), revisar_cobertura(r), revisar_borde(r)] + revisar_oficial(
-        r, unidades, area_oficial_km2)
+        r, unidades, area_oficial_km2) + ([llanura] if llanura else [])
 
 
 # ---------------------------------------------------------------------------------------------------------------

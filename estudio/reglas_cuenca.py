@@ -28,6 +28,8 @@ COBERTURA_BUENA = 0.95        # del cauce dentro de la cuenca: por encima, sin d
 COBERTURA_MINIMA = cuenca_rio.COBERTURA_MINIMA
 TOL_AREA_OFICIAL = (0.02, 0.05)    # diferencia relativa: hasta 2 % pasa, hasta 5 % avisa, más falla
 FRACCION_SUBZONA_MIN = 0.9         # parte de la cuenca que debe caer en su subzona principal
+PLANO_MAX_DESNIVEL_M = 15.0          # un tramo con menos desnivel que esto y pendiente baja se considera plano
+PLANO_MAX_PENDIENTE = 0.005
 DIST_DESEMBOCADURA_M = (500.0, 2000.0)  # distancia al extremo más bajo de la línea: hasta 500 m pasa, hasta 2 km avisa
 UMBRAL_SUBCUENCAS_RELATIVO = 0.03  # las subcuencas se cortan en afluentes de al menos 3 % del área de la cuenca
 
@@ -115,12 +117,20 @@ def revisar_desembocadura(r: cuenca_rio.CuencaDeRio, geom_wgs84) -> Revision:
         return Revision(nombre, AVISA, "No se pudo comparar con el final del río dibujado.")
     p = r.cuenca.punto
     d = float(np.min(np.hypot(bajos[:, 0] - p.x, bajos[:, 1] - p.y)))
+    plano = ""
+    if d > DIST_DESEMBOCADURA_M[0]:
+        # ¿el tramo que falta es casi plano? Entonces el relieve no puede seguir el río y la cuenca puede quedar corta
+        elev_punto = float(np.asarray(r.flujo.dem, dtype="float64")[p.fila, p.columna])
+        baja = elev_punto - float(np.min(z))
+        if 0 <= baja <= PLANO_MAX_DESNIVEL_M and baja / d <= PLANO_MAX_PENDIENTE:
+            plano = (f" El tramo que falta es casi plano (baja {baja:.0f} m en {_km(d)} km): el relieve no puede seguir "
+                     "el río y la cuenca puede quedar corta.")
     if d <= DIST_DESEMBOCADURA_M[0]:
         return Revision(nombre, PASA, f"Queda en el tramo más bajo del río dibujado (a {d:,.0f} m).".replace(",", "."))
     if d <= DIST_DESEMBOCADURA_M[1]:
-        return Revision(nombre, AVISA, f"Queda a {_km(d)} km del tramo más bajo del río dibujado: revisa el mapa.")
+        return Revision(nombre, AVISA, f"Queda a {_km(d)} km del tramo más bajo del río dibujado: revisa el mapa." + plano)
     return Revision(nombre, FALLA, f"Queda a {_km(d)} km del tramo más bajo del río dibujado: el punto está en "
-                    "medio del río o en otro cauce.")
+                    "medio del río o en otro cauce." + plano)
 
 
 def _km(metros):

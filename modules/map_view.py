@@ -189,7 +189,7 @@ def mapa_base(cuenca_gdf=None, tema="claro"):
     return m
 
 
-def mapa_previa(geom, cuenca=None, desembocadura=None, ventana=None):
+def mapa_previa(geom, cuenca=None, desembocadura=None, ventana=None, puntos=None):
     """Mapa pequeno (satelite) con la geometria de un rio, laguna o embalse, para confirmar cual es en el buscador.
     Con `cuenca` (poligono WGS84) dibuja tambien la cuenca calculada del rio, y con `desembocadura` ((lon, lat)) el punto
     donde cierra; el mapa se ajusta a la cuenca. Con `ventana` ((oeste, sur, este, norte)) dibuja el rectangulo de relieve
@@ -219,6 +219,9 @@ def mapa_previa(geom, cuenca=None, desembocadura=None, ventana=None):
     if desembocadura is not None:
         folium.CircleMarker([desembocadura[1], desembocadura[0]], radius=7, color="#ffffff", weight=2, fill=True,
                             fill_color="#ff4d4d", fill_opacity=1, interactive=False).add_to(m)
+    for lon, lat, color, nombre in puntos or []:         # inicio y final propuestos o marcados
+        folium.CircleMarker([lat, lon], radius=8, color="#ffffff", weight=2, fill=True, fill_color=color, fill_opacity=1,
+                            tooltip=nombre, interactive=True).add_to(m)
     m.fit_bounds([[miny, minx], [maxy, maxx]], padding=(20, 20), max_zoom=15)
     return m
 

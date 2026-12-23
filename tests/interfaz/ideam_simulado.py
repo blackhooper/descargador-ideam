@@ -193,7 +193,7 @@ def buscar_lugar(texto, limite=5):
     return LUGARES.get(clave, [])
 
 
-def _cuenca_completa(geom, avance=None, **kw):
+def _cuenca_completa(geom, avance=None, fin_wgs84=None, **kw):
     """Cálculo de cuenca de mentira, lento a propósito: cada paso tarda 2 s y emite los mismos eventos que el real (con
     imágenes lisas), para ver el avance en pantalla."""
     import numpy as np
@@ -232,7 +232,7 @@ def _cuenca_completa(geom, avance=None, **kw):
         time.sleep(2)
     avance.terminar()
     return {"poligono": cuenca.wkt, "area_km2": 359.4, "elev_min": 2548.0, "elev_max": 3668.0,
-            "desembocadura": (-74.0, 4.94), "cobertura": 0.99, "avisos": [],
+            "desembocadura": (-74.0, 4.94), "cobertura": 0.99, "avisos": [], "extremos": {"inicio": (-74.0, 4.6), "fin": (-74.0, 4.94)},
             "revisiones": [{"regla": "Área", "estado": "pasa", "mensaje": "Coincide con la referencia."}], "nivel": "alta",
             "opciones": [{"clave": "A", "titulo": "Más probable", "poligono": cuenca.wkt, "area_km2": 359.4,
                           "detalle": "Cuenca del río hasta su desembocadura más Río Frío"},

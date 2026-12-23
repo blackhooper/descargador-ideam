@@ -281,12 +281,16 @@ def test_calcular_la_cuenca_de_un_rio_muestra_el_avance_y_luego_el_resultado(nav
     assert dialogo.locator(".pm-fase-t").inner_text() != ""
     dialogo.locator(".st-key-usar_cuenca_rio button").wait_for(timeout=90000)
     # las tres opciones (A, B y C) se pueden elegir y cambian el área
+    dialogo.get_by_text("C. Con afluentes dudosos").first.wait_for(timeout=20000)
     assert "A. Más probable" in dialogo.inner_text() and "C. Con afluentes dudosos" in dialogo.inner_text()
     dialogo.get_by_text("B. Solo el río").click()
     dialogo.get_by_text("300,0 km²").first.wait_for(timeout=20000)
     dialogo.get_by_text("A. Más probable").click()
     dialogo.get_by_text("359,4 km²").first.wait_for(timeout=20000)
     assert "Río Bogotá" in dialogo.inner_text() and "359,4" in dialogo.inner_text()
+    # inicio y final propuestos desde el trazo: se pueden ver y mover (el mapa con el punto verde y el rojo)
+    dialogo.get_by_text("Marcar dónde acaba el río").click()
+    dialogo.get_by_text("El punto verde es dónde propongo").wait_for(timeout=20000)
     dialogo.locator(".st-key-usar_cuenca_rio button").click()
     pagina.wait_for_selector('[data-testid="stDialog"]', state="detached", timeout=20000)
     pagina.context.close()

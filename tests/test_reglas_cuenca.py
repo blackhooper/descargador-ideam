@@ -166,6 +166,23 @@ class CauceQuemado(unittest.TestCase):
         self.assertAlmostEqual(q["cuenca"].area_km2 / r.cuenca.area_km2, 1.0, delta=0.15)
         self.assertGreaterEqual(q["cobertura"], 0.9)
 
+    def test_los_extremos_propuestos_son_el_punto_mas_bajo_y_el_mas_lejano(self):
+        from estudio import cauce_quemado as cq
+        with tempfile.TemporaryDirectory() as tmp:
+            dem = valle_con_afluente(Path(tmp) / "valle.tif")
+            linea = _linea_wgs84([(f, 30) for f in range(5, N - 2)])
+            r = cuenca_rio.calcular(linea, leer_dem=lambda bbox, destino: terreno.preparar_dem_propio(dem, destino, None),
+                                    carpeta=Path(tmp))
+            ext = cq.extremos_del_trazo(r, linea)
+            self.assertIsNotNone(ext)
+            fin_calc = r.desembocadura_wgs84
+            # el final propuesto queda junto a la desembocadura calculada (el río baja hacia ahí)
+            self.assertLess(abs(ext["fin"][1] - fin_calc[1]) + abs(ext["fin"][0] - fin_calc[0]), 0.02)
+            self.assertGreater(abs(ext["inicio"][1] - ext["fin"][1]) + abs(ext["inicio"][0] - ext["fin"][0]), 0.01)
+            q = cq.delinear_quemado(r, linea, [], fin_wgs84=ext["fin"])      # el final marcado se respeta
+            self.assertIsNotNone(q)
+            self.assertAlmostEqual(q["cuenca"].area_km2 / r.cuenca.area_km2, 1.0, delta=0.15)
+
     def test_distancia_por_el_cauce_sigue_la_mascara(self):
         import numpy as np
         from estudio import cauce_quemado as cq
@@ -213,6 +230,21 @@ class CauceQuemado(unittest.TestCase):
         with mock.patch.object(rc, "revisar_desembocadura", return_value=rc.Revision("Desembocadura", rc.FALLA, "")), \
                 mock.patch.object(cr, "lineas_igac", return_value=None):
             self.assertIsNone(cr._cuenca_quemada(r, rio))     # sin cauces del IGAC no hay qué hundir
+
+    def test_tambien_se_prueba_si_solo_avisa_y_el_rio_no_queda_completo(self):
+        from unittest import mock
+        from estudio import cuenca_rio as cr
+        rio = _linea_wgs84([(f, 30) for f in range(5, 40)])
+        avisa = rc.Revision("Desembocadura", rc.AVISA, "")
+        with mock.patch.object(rc, "revisar_desembocadura", return_value=avisa), \
+                mock.patch.object(rc, "revisar_cobertura", return_value=rc.Revision("Río completo", rc.PASA, "")), \
+                mock.patch.object(cr, "lineas_igac", side_effect=AssertionError("avisa con río completo: no se prueba")):
+            self.assertIsNone(cr._cuenca_quemada(mock.Mock(), rio))
+        with mock.patch.object(rc, "revisar_desembocadura", return_value=avisa), \
+                mock.patch.object(rc, "revisar_cobertura", return_value=rc.Revision("Río completo", rc.AVISA, "")), \
+                mock.patch.object(cr, "lineas_igac", return_value=None) as pedir:
+            self.assertIsNone(cr._cuenca_quemada(mock.Mock(), rio))
+            pedir.assert_called_once()                         # sí intentó: avisa y el río no queda completo
 
     def test_un_fallo_adentro_no_tumba_la_cuenca_normal(self):
         from unittest import mock

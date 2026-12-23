@@ -352,6 +352,8 @@ EN = {
     "Escribe al menos {n} letras del nombre.": "Type at least {n} letters of the name.",
     "No se pudo consultar la hidrografía del IDEAM. Revisa la conexión e inténtalo de nuevo.":
         "The IDEAM hydrography service could not be reached. Check your connection and try again.",
+    "No se pudo consultar la hidrografía del IDEAM ({causa}). Vuelve a intentarlo: el servidor del IDEAM falla a ratos.":
+        "The IDEAM hydrography service could not be reached ({causa}). Try again: the IDEAM server fails at times.",
     "No hay ningún río, laguna, ciénaga ni embalse con ese nombre. Prueba con menos letras o sin «río» ni «quebrada».":
         "No river, lake, marsh or reservoir has that name. Try fewer letters, or without “río” or “quebrada”.",
     "Hay muchas coincidencias: se muestran las {n} primeras. Escribe más del nombre para afinar.":

@@ -33,7 +33,8 @@ TIPOS = {"drenaje": "Río o quebrada", "cienaga": "Ciénaga", "embalse": "Embals
 MIN_LETRAS = 3
 RUTA_INDICE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data", "nombres_hidrografia.csv")
 MAX_SUGERENCIAS = 8
-PLAZO_S = (5, 20)               # (conectar, leer) por consulta: un servicio colgado no deja la busqueda esperando minutos
+PLAZO_S = (5, 15)               # (conectar, leer) por consulta: un servicio colgado no deja la busqueda esperando minutos
+INTENTOS = 4                    # el servidor del IDEAM falla a ratos (en una prueba, 1 de cada 3 consultas): se reintenta
 MAX_PAGINAS = 5                 # el servicio da hasta 1.000 por consulta; con mas coincidencias se avisa y se pide afinar
 MAX_CANDIDATOS = 25
 SEPARACION_GRADOS = 0.003       # ~300 m: tramos del mismo nombre mas cerca que esto son el mismo cuerpo de agua
@@ -42,6 +43,23 @@ ANCHO_RIO_M = 100               # un rio es una linea: como area se usa una fran
 # palabras que describen el tipo y no el nombre: no se mandan al servicio (traerian miles de tramos)
 GENERICAS = {"rio", "quebrada", "cano", "caño", "laguna", "cienaga", "embalse", "canal", "arroyo", "de", "del", "la",
              "el", "los", "las", "y"}
+
+
+class ErrorCapa(Exception):
+    """Una capa del servicio no respondio tras los reintentos; el mensaje dice por que (para el registro y el aviso)."""
+
+
+def causa_de(e):
+    """Motivo corto de un fallo de red: «tiempo agotado», «HTTP 503», «sin conexión», «respuesta no válida»."""
+    if isinstance(e, requests.Timeout):
+        return "tiempo agotado"
+    if isinstance(e, requests.HTTPError) and e.response is not None:
+        return f"HTTP {e.response.status_code}"
+    if isinstance(e, requests.ConnectionError):
+        return "sin conexión"
+    if isinstance(e, ValueError):
+        return "respuesta no válida"
+    return type(e).__name__
 
 
 class ErrorBusqueda(Exception):
@@ -78,7 +96,7 @@ def _consultar(capa, where):
     for _ in range(MAX_PAGINAS):
         params = {"where": where, "outFields": "nombre_geografico", "returnGeometry": "true", "outSR": 4326,
                   "maxAllowableOffset": SIMPLIFICAR, "resultOffset": desplazo, "orderByFields": "objectid", "f": "geojson"}
-        for intento in range(2):
+        for intento in range(INTENTOS):
             try:
                 r = requests.get(f"{URL}/{capa}/query", params=params, timeout=PLAZO_S)
                 r.raise_for_status()
@@ -86,10 +104,10 @@ def _consultar(capa, where):
                 if "error" in datos:
                     raise ValueError(datos["error"])
                 break
-            except (requests.RequestException, ValueError):
-                if intento:
-                    raise
-                time.sleep(1)
+            except (requests.RequestException, ValueError) as e:
+                if intento == INTENTOS - 1:
+                    raise ErrorCapa(causa_de(e)) from e
+                time.sleep(.5 * (intento + 1))
         pagina = datos.get("features") or []
         entidades += pagina
         if len(pagina) < 1000 and not datos.get("exceededTransferLimit"):
@@ -215,14 +233,18 @@ def buscar(texto, tipos=None, exacto=False):
     def una(capa):
         try:
             return _consultar(capa, where)
-        except (requests.RequestException, ValueError):
+        except (requests.RequestException, ValueError, ErrorCapa) as e:
+            causas.append(str(e) if isinstance(e, ErrorCapa) else causa_de(e))
             return None
 
+    causas = []
     capas = [c for c, t in CAPAS.items() if tipos is None or t in tipos]
     with ThreadPoolExecutor(max_workers=len(capas)) as pool:
         respuestas = list(pool.map(una, capas))
     if all(r is None for r in respuestas):
-        raise ErrorBusqueda(tr("No se pudo consultar la hidrografía del IDEAM. Revisa la conexión e inténtalo de nuevo."))
+        print(f"[buscador_rios] sin respuesta del IDEAM para {texto!r}: {causas}", flush=True)   # al registro del servidor
+        raise ErrorBusqueda(tr("No se pudo consultar la hidrografía del IDEAM ({causa}). Vuelve a intentarlo: el servidor "
+                               "del IDEAM falla a ratos.", causa=", ".join(sorted(set(causas)))))
     entidades, truncado = [], False
     for capa, respuesta in zip(capas, respuestas):
         tipo = CAPAS[capa]

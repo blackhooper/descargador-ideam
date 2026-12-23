@@ -498,7 +498,8 @@ def cuenca_completa(geom_wgs84, avance: Avance | None = None, **kw) -> dict:
             poligono = poligono.union(gpd.GeoSeries([a.cuenca.poligono], crs=CRS_TRABAJO).to_crs(CRS_GEOGRAFICO).iloc[0])
             area += a.area_km2
     plano = _tramo_plano(r, geom_wgs84)
-    opciones = _opciones(poligono_base, r.cuenca.area_km2, poligono, area, afluentes, plano)
+    quemado = _cuenca_quemada(r, geom_wgs84, avance)
+    opciones = _opciones(poligono_base, r.cuenca.area_km2, poligono, area, afluentes, plano, quemado)
     avance.paso("zonificacion", "Pregunta al servicio de mapas del IDEAM (dhime.ideam.gov.co, Zonificación Hidrográfica "
                                 "2025) qué área, zona y subzona toca la cuenca.")
     avance.registro("Preguntando al servicio de mapas del IDEAM qué subzonas hidrográficas toca la cuenca…")
@@ -519,6 +520,11 @@ def cuenca_completa(geom_wgs84, avance: Avance | None = None, **kw) -> dict:
             "Tramo plano", reglas_cuenca.AVISA, f"El río dibujado sigue {_coma(plano['tramo_km'])} km más allá del cierre por "
             f"una llanura casi plana; se estimó que ~{plano['area_km2']:.0f} km² de llanura drenan a ese tramo "
             "(opción aparte, estimada)."))
+    if quemado:
+        revisiones.append(reglas_cuenca.Revision(
+            "Cauce hasta el receptor", reglas_cuenca.AVISA, f"El cierre quedaba lejos del final del río dibujado. Con el cauce "
+            f"dibujado hundido en el relieve hasta {quemado['receptor'] or 'su final'} el cierre llega a su desembocadura "
+            f"y la cuenca da {quemado['area_km2']:.0f} km² (opción aparte, estimada)."))
     avance.terminar()
     return {"revisiones": [vars(x) for x in revisiones], "nivel": reglas_cuenca.nivel(revisiones),
             "poligono": poligono.wkt, "area_km2": area, "poligono_base": poligono_base.wkt,
@@ -590,7 +596,37 @@ def _tramo_plano(r, geom_wgs84):
     return est
 
 
-def _opciones(poligono_base, area_base, poligono, area, afluentes, plano=None) -> list[dict]:
+def _cuenca_quemada(r, geom_wgs84, avance=None):
+    """Cuenca con el cauce dibujado hundido en el relieve hasta el río receptor (`estudio.cauce_quemado`), solo si la regla
+    «Desembocadura» falla con la cuenca normal y el resultado la mejora (cierre en el tramo bajo del río y no menos del río
+    dentro de la cuenca). Devuelve {poligono (WGS84), area_km2, receptor, desembocadura} o None. Cualquier fallo → None."""
+    from estudio import cauce_quemado, reglas_cuenca
+    try:
+        if reglas_cuenca.revisar_desembocadura(r, geom_wgs84).estado != reglas_cuenca.FALLA:
+            return None
+        if avance:
+            avance.registro("El cierre quedó lejos del final del río dibujado: pruebo con el cauce dibujado hundido en el "
+                            "relieve hasta el río que lo recibe.")
+        lineas = lineas_igac(geom_wgs84, margen_grados=0.02)
+        if lineas is None:
+            return None
+        q = cauce_quemado.delinear_quemado(r, geom_wgs84, lineas)
+        if q is None:
+            return None
+        cu = q["cuenca"]
+        pr = CuencaDeRio(cu, _a_wgs84(q["punto"].x, q["punto"].y), r.bbox, r.dem, q["flujo"], q["cobertura"], 0, [])
+        nuevo = reglas_cuenca.revisar_desembocadura(pr, geom_wgs84)
+        if nuevo.estado == reglas_cuenca.FALLA or q["cobertura"] < r.cobertura_cauce or cu.cortada:
+            return None
+        return {"poligono": pr.poligono_wgs84(), "area_km2": cu.area_km2, "receptor": q["receptor"],
+                "desembocadura": pr.desembocadura_wgs84, "cobertura": q["cobertura"]}
+    except Exception as e:        # es un estimado extra: nunca debe tumbar la cuenca normal
+        if avance:
+            avance.registro(f"No se pudo probar el cauce hundido ({type(e).__name__}); se sigue con la cuenca normal.")
+        return None
+
+
+def _opciones(poligono_base, area_base, poligono, area, afluentes, plano=None, quemado=None) -> list[dict]:
     """Opciones para elegir (A siempre es la más probable): A la cuenca con lo que tiene evidencia clara; B solo el río
     (sin los afluentes sumados), si se sumó alguno; C además con los afluentes dudosos que se pudieron delimitar."""
     sumados = [a for a in afluentes or [] if a.clara]
@@ -613,6 +649,11 @@ def _opciones(poligono_base, area_base, poligono, area, afluentes, plano=None) -
                          "poligono": poligono.union(plano["poligono"]).wkt, "area_km2": area + plano["area_km2"],
                          "detalle": f"Suma ~{plano['area_km2']:.0f} km² de llanura que drena al tramo de {_coma(plano['tramo_km'])} km "
                                     "que el relieve no sigue. Es un estimado en zona plana, no una delimitación"})
+    if quemado:
+        opciones.append({"clave": "Q", "titulo": "Con el cauce hasta el receptor (estimado)",
+                         "poligono": quemado["poligono"].wkt, "area_km2": quemado["area_km2"],
+                         "detalle": "Hunde el cauce dibujado en el relieve hasta " + (quemado["receptor"] or "su final")
+                                    + " para que el cierre llegue a la desembocadura. Es un estimado: el dibujo es 1:100.000"})
     for k, o in enumerate(opciones):                 # letras seguidas: A, B, C…
         o["clave"] = "ABCDEFG"[k]
     return opciones

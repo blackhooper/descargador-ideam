@@ -27,6 +27,7 @@ COBERTURA_BUENA = 0.95        # del cauce dentro de la cuenca: por encima, sin d
 COBERTURA_MINIMA = cuenca_rio.COBERTURA_MINIMA
 TOL_AREA_OFICIAL = (0.02, 0.05)    # diferencia relativa: hasta 2 % pasa, hasta 5 % avisa, más falla
 FRACCION_SUBZONA_MIN = 0.9         # parte de la cuenca que debe caer en su subzona principal
+DIST_DESEMBOCADURA_M = (500.0, 2000.0)  # distancia al extremo más bajo de la línea: hasta 500 m pasa, hasta 2 km avisa
 UMBRAL_SUBCUENCAS_RELATIVO = 0.03  # las subcuencas se cortan en afluentes de al menos 3 % del área de la cuenca
 
 
@@ -61,17 +62,68 @@ def nivel(revisiones: list[Revision]) -> str:
 # ---------------------------------------------------------------------------------------------------------------
 # Revisiones (regla 1 a 4)
 # ---------------------------------------------------------------------------------------------------------------
-def revisar_desembocadura(r: cuenca_rio.CuencaDeRio, salto: float = cuenca_rio.SALTO_ACUMULACION) -> Revision:
-    """Regla 1. La desembocadura debe ser donde el río entrega su agua a otro mayor (o al borde del modelo), con la
-    cauce completo dentro de su cuenca (eso lo mide `revisar_cobertura`). Si el agua sigue corriendo sin que entre a un cauce mayor, el punto no es
-    una desembocadura clara: puede ser una laguna, un sumidero o una línea del IGAC incompleta."""
+def _km(metros):
+    return f"{metros / 1000:.1f}".replace(".", ",")
+
+
+def tramo_bajo(r: cuenca_rio.CuencaDeRio, geom_wgs84, fraccion: float = 0.05):
+    """Vértices del río dibujado (líneas y orillas de cauces dobles) que están en el `fraccion` más bajo del modelo de
+    elevación: el final del río. Devuelve (x, y de esos vértices, elevaciones de todos los vértices), en EPSG:9377."""
+    import geopandas as gpd
+    from shapely.geometry import Point
+    coords = []
+
+    def recoger(g):
+        if g is None or g.is_empty:
+            return
+        if g.geom_type in ("LineString", "LinearRing"):
+            coords.extend(g.coords)
+        elif g.geom_type == "Polygon":
+            coords.extend(g.exterior.coords)
+        elif hasattr(g, "geoms"):
+            for h in g.geoms:
+                recoger(h)
+    recoger(geom_wgs84)
+    if not coords:
+        return np.empty((0, 2)), np.empty(0)
+    proj = gpd.GeoSeries([Point(c[0], c[1]) for c in coords], crs=terreno.CRS_GEOGRAFICO).to_crs(terreno.CRS_TRABAJO)
+    xy = np.array([(p.x, p.y) for p in proj])
+    dem = np.asarray(r.flujo.dem, dtype="float64")
+    f, c = rasterio.transform.rowcol(r.flujo.transform, xy[:, 0], xy[:, 1])
+    f, c = np.asarray(f), np.asarray(c)
+    dentro = (f >= 0) & (f < dem.shape[0]) & (c >= 0) & (c < dem.shape[1])
+    z = np.full(len(xy), np.nan)
+    z[dentro] = dem[f[dentro], c[dentro]]
+    z[z == terreno.NODATA] = np.nan
+    valido = ~np.isnan(z)
+    if not valido.any():
+        return np.empty((0, 2)), np.empty(0)
+    xy, z = xy[valido], z[valido]
+    return xy[z <= np.quantile(z, fraccion)], z
+
+
+def revisar_desembocadura(r: cuenca_rio.CuencaDeRio, geom_wgs84) -> Revision:
+    """Regla 1. La desembocadura sale del relieve (`ubicar_desembocadura`), y aquí se contrasta con el dibujo del IGAC:
+    debe quedar en el tramo más bajo del río dibujado. Si queda en medio del río, se cortó la cuenca o se eligió un
+    tramo equivocado; si queda lejos de todo el tramo bajo, el agua del modelo y el río dibujado no se parecen.
+    (El río receptor no se puede reconocer por su acumulación: la ventana de elevación solo cubre el río elegido y no
+    trae lo que viene de aguas arriba del receptor.)"""
     nombre = "Desembocadura"
-    receptor = cuenca_mayor_punto(r.flujo, r.cuenca.punto, salto)
-    if receptor is None:
-        return Revision(nombre, AVISA, "Desde ese punto el agua no entra a un cauce mayor: puede ser el borde del "
-                        "modelo, una laguna o un sumidero. Confirma que ahí termina el río.")
-    return Revision(nombre, PASA, "El agua del río entra a un cauce mayor justo después del punto elegido, y la "
-                    "cuenca no incluye al río receptor.")
+    bajos, z = tramo_bajo(r, geom_wgs84)
+    if len(bajos) == 0:
+        return Revision(nombre, AVISA, "No se pudo comparar con el final del río dibujado.")
+    p = r.cuenca.punto
+    d = float(np.min(np.hypot(bajos[:, 0] - p.x, bajos[:, 1] - p.y)))
+    if d <= DIST_DESEMBOCADURA_M[0]:
+        return Revision(nombre, PASA, f"Queda en el tramo más bajo del río dibujado (a {d:,.0f} m).".replace(",", "."))
+    if d <= DIST_DESEMBOCADURA_M[1]:
+        return Revision(nombre, AVISA, f"Queda a {_km(d)} km del tramo más bajo del río dibujado: revisa el mapa.")
+    return Revision(nombre, FALLA, f"Queda a {_km(d)} km del tramo más bajo del río dibujado: el punto está en "
+                    "medio del río o en otro cauce.")
+
+
+def _km(metros):
+    return f"{metros / 1000:.1f}".replace(".", ",")
 
 
 def revisar_cobertura(r: cuenca_rio.CuencaDeRio) -> Revision:
@@ -120,9 +172,9 @@ def revisar_oficial(r: cuenca_rio.CuencaDeRio, unidades: list[cuenca_rio.UnidadO
     return out
 
 
-def revisar(r: cuenca_rio.CuencaDeRio, unidades=None, area_oficial_km2=None) -> list[Revision]:
+def revisar(r: cuenca_rio.CuencaDeRio, geom_wgs84, unidades=None, area_oficial_km2=None) -> list[Revision]:
     """Todas las revisiones de una cuenca de río (reglas 1 a 4)."""
-    return [revisar_desembocadura(r), revisar_cobertura(r), revisar_borde(r)] + revisar_oficial(
+    return [revisar_desembocadura(r, geom_wgs84), revisar_cobertura(r), revisar_borde(r)] + revisar_oficial(
         r, unidades, area_oficial_km2)
 
 
@@ -151,10 +203,10 @@ def cuenca_mayor_punto(flujo: terreno.Flujo, punto: terreno.PuntoCierre, salto: 
     return None
 
 
-def proponer(r: cuenca_rio.CuencaDeRio, unidades=None, area_oficial_km2=None) -> list[Opcion]:
+def proponer(r: cuenca_rio.CuencaDeRio, geom_wgs84, unidades=None, area_oficial_km2=None) -> list[Opcion]:
     """Opciones para elegir, cada una con su área y sus revisiones: la cuenca hasta la desembocadura (la recomendada),
     las subcuencas de sus afluentes principales y la cuenca mayor del río receptor (si cabe en la ventana)."""
-    revs = revisar(r, unidades, area_oficial_km2)
+    revs = revisar(r, geom_wgs84, unidades, area_oficial_km2)
     opciones = [Opcion("hasta_desembocadura", "Cuenca del río hasta su desembocadura", r.cuenca, r.cuenca.area_km2, revs)]
 
     umbral = max(r.flujo.area_celda_km2 * 4, r.cuenca.area_km2 * UMBRAL_SUBCUENCAS_RELATIVO)

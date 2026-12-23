@@ -837,7 +837,9 @@ def _cuenca_del_rio(wkt):
         zonas = [vars(u) for u in cuenca_rio.zonificacion(poligono)]
     except cuenca_rio.ErrorTerreno:
         zonas = None
-    return {"poligono": poligono.wkt, "area_km2": r.cuenca.area_km2, "elev_min": r.cuenca.elev_min,
+    from estudio import reglas_cuenca
+    revisiones = reglas_cuenca.revisar(r, _wkt.loads(wkt), [cuenca_rio.UnidadOficial(**z) for z in zonas] if zonas else None)
+    return {"revisiones": [vars(x) for x in revisiones], "nivel": reglas_cuenca.nivel(revisiones), "poligono": poligono.wkt, "area_km2": r.cuenca.area_km2, "elev_min": r.cuenca.elev_min,
             "elev_max": r.cuenca.elev_max, "desembocadura": r.desembocadura_wgs84, "cobertura": r.cobertura_cauce,
             "avisos": r.avisos, "zonas": zonas}
 
@@ -846,6 +848,16 @@ def _decimal(x, n=1):
     """Cifra con n decimales: coma en espanol, punto en ingles (y separador de miles al reves)."""
     texto = f"{x:,.{n}f}"
     return texto if idioma.actual() == "en" else texto.replace(",", "X").replace(".", ",").replace("X", ".")
+
+
+def _revisiones_cuenca(revisiones, nivel):
+    """Que se vea qué revisó la herramienta de la cuenca y qué no pasó (reglas de `estudio/reglas_cuenca.py`)."""
+    titulo = {"alta": "Confianza alta: pasó todas las revisiones", "revisar": "Confianza media: revisa los avisos",
+              "baja": "Confianza baja: no uses esta cuenca sin revisarla"}[nivel]
+    marca = {"pasa": "✓", "avisa": "!", "falla": "✗"}
+    with st.expander(tr(titulo), expanded=nivel != "alta"):
+        for x in revisiones:
+            st.markdown(f'{marca[x["estado"]]} **{tr(x["regla"])}.** {tr(x["mensaje"])}')
 
 
 def _cuenca_del_rio_panel(elegido):
@@ -879,6 +891,7 @@ def _cuenca_del_rio_panel(elegido):
             f'{tr("elevación")} {_num(r["elev_min"])} – {_num(r["elev_max"])} m</p>')
     for aviso in r["avisos"]:
         st.warning(tr(aviso))
+    _revisiones_cuenca(r["revisiones"], r["nivel"])
     zonas = r["zonas"]
     if zonas is None:
         st.info(tr("No se pudo consultar la zonificación hidrográfica del IDEAM, pero la cuenca sí se calculó."))

@@ -16,7 +16,10 @@ Este módulo no sabe nada de la página: recibe la geometría del río (WGS84) y
 """
 from __future__ import annotations
 
+import math
 import tempfile
+import threading
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -60,6 +63,72 @@ class CuencaDeRio:
 
     def poligono_wgs84(self):
         return gpd.GeoSeries([self.cuenca.poligono], crs=CRS_TRABAJO).to_crs(CRS_GEOGRAFICO).iloc[0]
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Avance visible
+# ---------------------------------------------------------------------------------------------------------------
+PASOS = {   # clave -> título (el detalle lo pone cada paso al empezar: qué hace y de dónde saca los datos)
+    "relieve": "Leer el relieve",
+    "preparar": "Preparar el relieve",
+    "desembocadura": "Ubicar la desembocadura",
+    "cuenca": "Delimitar la cuenca",
+    "zonificacion": "Consultar la zonificación hidrográfica",
+}
+
+
+class Avance:
+    """Lo que el cálculo va haciendo, para mostrarlo en la página mientras corre en otro hilo (no hay pantallas de
+    carga: la persona ve qué se descarga, de dónde y en qué paso va). `pasos` mantiene el orden de PASOS con su estado
+    («pendiente», «activo» o «hecho»); `datos` guarda lo que ya se puede dibujar en el mapa (ventana, desembocadura y
+    cuenca)."""
+
+    def __init__(self):
+        self._candado = threading.Lock()
+        self._pasos = {c: {"clave": c, "titulo": t, "estado": "pendiente", "detalle": "", "inicio": 0.0, "fin": 0.0}
+                       for c, t in PASOS.items()}
+        self._datos: dict = {}
+        self.inicio = time.time()
+        self.aviso_actual = ""
+
+    def paso(self, clave: str, detalle: str = ""):
+        """Empieza (o repite) un paso: los anteriores pasan a «hecho» y los siguientes a «pendiente»."""
+        with self._candado:
+            claves = list(self._pasos)
+            i = claves.index(clave)
+            ahora = time.time()
+            for c in claves[:i]:
+                p = self._pasos[c]
+                if p["estado"] != "hecho":
+                    p["estado"], p["fin"] = "hecho", ahora
+            for c in claves[i + 1:]:
+                self._pasos[c].update(estado="pendiente", detalle="", inicio=0.0, fin=0.0)
+            p = self._pasos[clave]
+            p.update(estado="activo", detalle=detalle, inicio=ahora, fin=0.0)
+
+    def dato(self, clave: str, valor):
+        with self._candado:
+            self._datos[clave] = valor
+
+    def terminar(self):
+        with self._candado:
+            ahora = time.time()
+            for p in self._pasos.values():
+                if p["estado"] != "hecho":
+                    p["estado"], p["fin"] = "hecho", ahora
+
+    def instantanea(self):
+        """(pasos, datos, segundos) copiados, para dibujar sin carreras con el hilo del cálculo."""
+        with self._candado:
+            ahora = time.time()
+            pasos = [dict(p, segundos=((p["fin"] or ahora) - p["inicio"]) if p["inicio"] else 0.0)
+                     for p in self._pasos.values()]
+            return pasos, dict(self._datos), ahora - self.inicio
+
+
+def _km(bbox):
+    o, s, e, n = bbox
+    return (e - o) * 111.32 * math.cos(math.radians((s + n) / 2)), (n - s) * 110.57
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -159,18 +228,32 @@ def ubicar_desembocadura(flujo: terreno.Flujo, geom_wgs84, salto: float = SALTO_
 # ---------------------------------------------------------------------------------------------------------------
 # Cuenca del río
 # ---------------------------------------------------------------------------------------------------------------
-def calcular(geom_wgs84, leer_dem=terreno.leer_copernicus, carpeta: Path | None = None) -> CuencaDeRio:
+def calcular(geom_wgs84, leer_dem=terreno.leer_copernicus, carpeta: Path | None = None,
+             avance: Avance | None = None) -> CuencaDeRio:
     """Cuenca propia de un río. Lee el modelo de elevación de una ventana alrededor del río y, si la cuenca sale
     cortada por el borde, amplía la ventana hacia ese lado y repite (hasta MAX_AMPLIACIONES veces o hasta que la
     ventana ya no quepa)."""
     carpeta = Path(carpeta or tempfile.mkdtemp(prefix="cuenca_rio_"))
+    avance = avance or Avance()
     bbox = ventana_inicial(geom_wgs84)
     avisos = []
     for ampliaciones in range(MAX_AMPLIACIONES + 1):
+        ancho, alto = _km(bbox)
+        avance.dato("ventana", bbox)
+        avance.paso("relieve", f"Copernicus GLO-30 (ESA), 30 m, desde copernicus-dem-30m.s3.amazonaws.com. Solo se lee la "
+                               f"ventana del mapa: {ancho:.0f} × {alto:.0f} km."
+                    + (f" Ampliada {ampliaciones} {'vez' if ampliaciones == 1 else 'veces'} porque la cuenca tocaba el "
+                       "borde." if ampliaciones else ""))
         dem = leer_dem(bbox, carpeta / f"dem_{ampliaciones}.tif")
+        avance.paso("preparar", "Rellena depresiones y planicies y calcula hacia dónde corre el agua en cada celda (D8) y "
+                                "cuánta llega. La primera vez de la sesión tarda más porque compila el cálculo.")
         flujo = terreno.acondicionar(dem.ruta, robusto=True)
+        avance.paso("desembocadura", "Sigue el agua sobre el río del IGAC y busca la celda donde lo entrega al río receptor.")
         punto, _ = ubicar_desembocadura(flujo, geom_wgs84)
+        avance.dato("desembocadura", _a_wgs84(punto.x, punto.y))
+        avance.paso("cuenca", "Junta todas las celdas que drenan hasta la desembocadura.")
         cuenca = terreno.delinear(flujo, punto)
+        avance.dato("poligono", gpd.GeoSeries([cuenca.poligono], crs=CRS_TRABAJO).to_crs(CRS_GEOGRAFICO).iloc[0])
         cobertura = float((mascara_del_rio(flujo, geom_wgs84, 1) & cuenca.mascara).sum()
                           / max(1, mascara_del_rio(flujo, geom_wgs84, 1).sum()))
         if not cuenca.cortada:
@@ -192,6 +275,24 @@ def calcular(geom_wgs84, leer_dem=terreno.leer_copernicus, carpeta: Path | None 
         avisos.append(f"Solo el {cobertura:.0%} del río dibujado por el IGAC cae dentro de la cuenca calculada: el río del "
                       "mapa y el del relieve se parecen poco. Revisa el mapa antes de usar la cuenca.")
     return CuencaDeRio(cuenca, (lon, lat), bbox, dem, flujo, cobertura, ampliaciones, avisos)
+
+
+def cuenca_completa(geom_wgs84, avance: Avance | None = None, **kw) -> dict:
+    """Cuenca propia del río y su zonificación oficial, como datos simples (cabe en una caché o en un trabajo). Si el
+    servicio de zonificación falla, `zonas` queda en None y la cuenca se muestra igual."""
+    avance = avance or Avance()
+    r = calcular(geom_wgs84, avance=avance, **kw)
+    poligono = r.poligono_wgs84()
+    avance.paso("zonificacion", "Pregunta al servicio de mapas del IDEAM (dhime.ideam.gov.co, Zonificación Hidrográfica "
+                                "2025) qué área, zona y subzona toca la cuenca.")
+    try:
+        zonas = [vars(u) for u in zonificacion(poligono)]
+    except ErrorTerreno:
+        zonas = None
+    avance.terminar()
+    return {"poligono": poligono.wkt, "area_km2": r.cuenca.area_km2, "elev_min": r.cuenca.elev_min,
+            "elev_max": r.cuenca.elev_max, "desembocadura": r.desembocadura_wgs84, "cobertura": r.cobertura_cauce,
+            "avisos": r.avisos, "zonas": zonas}
 
 
 def _a_wgs84(x, y):

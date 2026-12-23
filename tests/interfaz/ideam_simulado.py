@@ -193,6 +193,26 @@ def buscar_lugar(texto, limite=5):
     return LUGARES.get(clave, [])
 
 
+def _cuenca_completa(geom, avance=None, **kw):
+    """Cálculo de cuenca de mentira, lento a propósito: cada paso tarda 2 s para ver el avance en pantalla."""
+    from shapely.geometry import box
+    ventana = (-74.2, 4.5, -73.8, 5.0)
+    for clave in ("relieve", "preparar", "desembocadura", "cuenca", "zonificacion"):
+        avance.paso(clave, f"detalle de {clave}")
+        if clave == "relieve":
+            avance.dato("ventana", ventana)
+        if clave == "desembocadura":
+            avance.dato("desembocadura", (-74.0, 4.94))
+        if clave == "cuenca":
+            avance.dato("poligono", box(-74.0, 4.6, -73.95, 4.94))
+        time.sleep(2)
+    avance.terminar()
+    return {"poligono": box(-74.0, 4.6, -73.95, 4.94).wkt, "area_km2": 359.4, "elev_min": 2548.0, "elev_max": 3668.0,
+            "desembocadura": (-74.0, 4.94), "cobertura": 0.99, "avisos": [],
+            "zonas": [{"area": "Magdalena Cauca", "zona": "Alto Magdalena", "subzona": "Río Bogotá", "cod_szh": 2120,
+                       "fraccion_cuenca": 0.98}]}
+
+
 def instalar():
     """Cambia las salidas a internet por las simuladas (una sola vez por servidor)."""
     if getattr(ideam_downloader, "_simulado", False):
@@ -208,3 +228,5 @@ def instalar():
     cuerpos_agua._pedir = _servicio_zonas
     buscador_lugares.buscar = buscar_lugar
     dhime_enriquecimiento.cargar_tablas = _tablas
+    from estudio import cuenca_rio
+    cuenca_rio.cuenca_completa = _cuenca_completa

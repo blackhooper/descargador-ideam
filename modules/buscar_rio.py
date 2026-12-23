@@ -329,6 +329,10 @@ def _usar(al_usar, area, desembocadura):
 
 def contenido(al_usar):
     """Las dos pestañas del buscador. Va dentro de un diálogo (ver `dialogo`)."""
+    if acceso.es_desarrollador():
+        # compila el cálculo de cuencas mientras se busca el río: así «Preparar el relieve» no espera casi un minuto
+        from estudio import calentar
+        calentar.iniciar()
     por_nombre, por_zona = st.tabs([tr("Por nombre"), tr("Por departamento o municipio")])
     with por_nombre:
         _rio_por_nombre(al_usar)

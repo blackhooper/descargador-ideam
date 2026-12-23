@@ -383,6 +383,8 @@ EN = {
         "the IGAC river line (1:100,000): it is an estimate, not an official figure.",
     "Usar la cuenca como área": "Use the basin as the study area",
     "Opciones de cuenca": "Basin options",
+    "Hacia dónde baja el agua en cada cuadro (un color por dirección)": "Where the water goes from each cell (one color per direction)",
+    "Cuánta agua llega a cada cuadro (más azul, más agua)": "How much water reaches each cell (bluer, more water)",
     "Registro: qué se descarga y de dónde": "Log: what is downloaded and from where",
     "Altura del terreno": "Terrain height",
     "Hundimientos corregidos": "Sinks fixed",

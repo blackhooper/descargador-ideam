@@ -113,10 +113,19 @@ function poner(est, id, capa) {
   return capa;
 }
 
+const PREPARAR = ["relleno", "direccion", "acumulacion"];   // cada imagen reemplaza a la anterior del mismo grupo
+
 function imagen(est, e) {
   const L = window.L;
-  const opac = { relieve: 0.85, relleno: 0.9 }[e.id] ?? 0.8;
-  const capa = L.imageOverlay("data:image/png;base64," + e.png, e.bounds, { opacity: 0, pane: "pm-" + e.id, interactive: false });
+  if (PREPARAR.includes(e.id)) {
+    PREPARAR.filter(o => o !== e.id && est.capas[o]).forEach(o => {
+      const c = est.capas[o]; c.setOpacity(0); delete est.leyendas[o];
+      setTimeout(() => { if (est.capas[o] === c) { est.mapa.removeLayer(c); delete est.capas[o]; } }, 1800);
+    });
+  }
+  const opac = { relieve: 0.85, relleno: 0.9, direccion: 0.75, acumulacion: 0.9 }[e.id] ?? 0.8;
+  const capa = L.imageOverlay("data:image/png;base64," + e.png, e.bounds, { opacity: 0,
+    pane: PREPARAR.includes(e.id) ? "pm-relleno" : "pm-" + e.id, interactive: false });
   poner(est, e.id, capa);
   const el = capa.getElement(); el.style.transition = "opacity 1.6s";
   setTimeout(() => capa.setOpacity(opac), 40);
@@ -124,6 +133,12 @@ function imagen(est, e) {
     const c = e.leyenda.colores.map((k, i) => `rgb(${k.join(",")}) ${i * 25}%`).join(",");
     est.leyendas.relieve = `<div>${est.textos.altura}<div class="pm-barra" style="background:linear-gradient(90deg,${c})"></div>` +
       `<div class="pm-barra-e"><span>${Math.round(e.leyenda.min).toLocaleString("es")} m</span><span>${Math.round(e.leyenda.max).toLocaleString("es")} m</span></div></div>`;
+  }
+  if (e.id === "direccion") {
+    est.leyendas.direccion = `<div>${est.textos.direccion}</div>`;
+  }
+  if (e.id === "acumulacion") {
+    est.leyendas.acumulacion = `<div><span class="pm-sw" style="background:#2896ff"></span>${est.textos.acumulacion}</div>`;
   }
   if (e.id === "relleno") {
     est.leyendas.relleno = `<div><span class="pm-sw" style="background:#ff00be"></span>${est.textos.hundimientos}<br>` +
@@ -251,10 +266,19 @@ function procesar(est, e) {
   }
 }
 
+const PAUSA_MS = 1400;     // los resultados de la preparación se muestran uno a la vez para que se alcancen a ver
+
 function drenar(est) {
   if (!est.listo) return;
   while (est.cola.length) {
-    const e = est.cola.shift();
+    const e = est.cola[0];
+    const pausa = e.tipo === "imagen" && PREPARAR.includes(e.id) || e.tipo === "agua";
+    if (pausa && performance.now() < (est.hasta || 0)) {
+      if (!est.espera) est.espera = setTimeout(() => { est.espera = null; drenar(est); }, est.hasta - performance.now() + 20);
+      break;
+    }
+    est.cola.shift();
+    if (pausa) est.hasta = performance.now() + PAUSA_MS;
     if (est.procesados.has(e.n)) continue;
     est.procesados.add(e.n);
     try { procesar(est, e); } catch (x) { console.error("mapa del proceso", e.tipo, x); }
@@ -273,7 +297,8 @@ export default function (c) {
   }
   est.textos = data.textos;
   est.informar = (n) => { if (n !== est.ultimo) { est.ultimo = n; setStateValue("vistos", n); } };
-  (data.eventos || []).forEach(e => est.cola.push(e));
+  est.encolados = est.encolados || new Set();
+  (data.eventos || []).forEach(e => { if (!est.encolados.has(e.n)) { est.encolados.add(e.n); est.cola.push(e); } });
   drenar(est);
 }
 """.replace("__LEAFLET_JS__", LEAFLET_JS).replace("__LEAFLET_CSS__", LEAFLET_CSS).replace("__SATELITE__", SATELITE)
@@ -287,7 +312,8 @@ def _componente():
 def _textos():
     return {"registro": tr("Registro: qué se descarga y de dónde"), "altura": tr("Altura del terreno"),
             "hundimientos": tr("Hundimientos corregidos"), "planicies": tr("Planicies con pendiente mínima"),
-            "agua": tr("Por donde corre el agua"), "cuenca": tr("Cuenca (crece desde la desembocadura)"),
+            "agua": tr("Por donde corre el agua"), "direccion": tr("Hacia dónde baja el agua en cada cuadro (un color por dirección)"),
+            "acumulacion": tr("Cuánta agua llega a cada cuadro (más azul, más agua)"), "cuenca": tr("Cuenca (crece desde la desembocadura)"),
             "se_suma": tr("se suma"), "no_se_suma": tr("no se suma"),
             "sin_mapa": tr("No se pudo cargar el mapa (Leaflet). El cálculo sigue.")}
 

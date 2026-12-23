@@ -119,6 +119,31 @@ def imagen_relleno(flujo: terreno.Flujo, rej: Rejilla, hondo_m: float = 0.5) -> 
             "planas": int(((np.asarray(flujo.relleno_m) > 1e-6) & (np.asarray(flujo.relleno_m) <= hondo_m)).sum())}
 
 
+# un color por dirección D8 (N, NE, E, SE, S, SO, O, NO): la rueda de colores, para que se vea hacia dónde baja el agua
+COLORES_D8 = {64: (230, 60, 60), 128: (240, 150, 40), 1: (235, 220, 60), 2: (100, 210, 90), 4: (50, 200, 200),
+              8: (70, 130, 240), 16: (140, 90, 230), 32: (220, 90, 200)}
+
+
+def imagen_direccion(flujo: terreno.Flujo, rej: Rejilla) -> dict:
+    """Hacia cuál de sus 8 vecinos baja el agua en cada cuadro (la dirección D8 que calculó pysheds)."""
+    d = rej.muestrear(np.asarray(flujo.fdir), 0)
+    rgba = np.zeros(d.shape + (4,), dtype="uint8")
+    for codigo, color in COLORES_D8.items():
+        rgba[d == codigo] = (*color, 200)
+    return {"png": png_base64(rgba), "bounds": rej.bounds}
+
+
+def imagen_acumulacion(flujo: terreno.Flujo, rej: Rejilla) -> dict:
+    """Cuánta agua llega a cada cuadro (el número de cuadros que desembocan en él), en escala logarítmica: transparente
+    donde llega poca y azul intenso donde llega mucha. Es lo que dibuja los ríos."""
+    acc = rej.muestrear(np.asarray(flujo.acc), 1).astype("float64")
+    v = np.clip(np.log10(np.maximum(acc, 1)) / max(np.log10(max(acc.max(), 10)), 1e-6), 0, 1) ** 1.6
+    rgba = np.zeros(acc.shape + (4,), dtype="uint8")
+    rgba[..., 0], rgba[..., 1], rgba[..., 2] = 40, 150, 255
+    rgba[..., 3] = (v * 235).astype("uint8")
+    return {"png": png_base64(rgba), "bounds": rej.bounds, "max_km2": float(acc.max() * flujo.area_celda_km2)}
+
+
 def red_agua(flujo: terreno.Flujo, ventana_km2: float) -> dict:
     """Los cauces por donde el cálculo manda el agua: las celdas con área aportante de al menos un umbral que sube hasta
     que el dibujo quepa (`MAX_VERTICES_AGUA`). Cada tramo lleva su orden de Strahler."""

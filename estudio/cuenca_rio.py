@@ -464,7 +464,8 @@ def cuenca_completa(geom_wgs84, avance: Avance | None = None, **kw) -> dict:
         if a.clara:
             poligono = poligono.union(gpd.GeoSeries([a.cuenca.poligono], crs=CRS_TRABAJO).to_crs(CRS_GEOGRAFICO).iloc[0])
             area += a.area_km2
-    opciones = _opciones(poligono_base, r.cuenca.area_km2, poligono, area, afluentes)
+    plano = _tramo_plano(r, geom_wgs84)
+    opciones = _opciones(poligono_base, r.cuenca.area_km2, poligono, area, afluentes, plano)
     avance.paso("zonificacion", "Pregunta al servicio de mapas del IDEAM (dhime.ideam.gov.co, Zonificación Hidrográfica "
                                 "2025) qué área, zona y subzona toca la cuenca.")
     avance.registro("Preguntando al servicio de mapas del IDEAM qué subzonas hidrográficas toca la cuenca…")
@@ -480,6 +481,11 @@ def cuenca_completa(geom_wgs84, avance: Avance | None = None, **kw) -> dict:
         avance.registro("El servicio de zonificación no respondió: se muestra la cuenca sin ella.")
     revisiones = reglas_cuenca.revisar(r, geom_wgs84, [UnidadOficial(**z) for z in zonas] if zonas else None)
     revisiones.append(reglas_cuenca.revision_afluentes(afluentes))
+    if plano:
+        revisiones.append(reglas_cuenca.Revision(
+            "Tramo plano", reglas_cuenca.AVISA, f"El río dibujado sigue {_coma(plano['tramo_km'])} km más allá del cierre por "
+            f"una llanura casi plana; se estimó que ~{plano['area_km2']:.0f} km² de llanura drenan a ese tramo "
+            "(opción aparte, estimada)."))
     avance.terminar()
     return {"revisiones": [vars(x) for x in revisiones], "nivel": reglas_cuenca.nivel(revisiones),
             "poligono": poligono.wkt, "area_km2": area, "poligono_base": poligono_base.wkt,
@@ -529,7 +535,29 @@ def _mostrar_afluentes(avance: Avance, lineas, afluentes):
         pass
 
 
-def _opciones(poligono_base, area_base, poligono, area, afluentes) -> list[dict]:
+def _coma(x, n=1):
+    return f"{x:.{n}f}".replace(".", ",")
+
+
+def _tramo_plano(r, geom_wgs84):
+    """Estimado del tramo plano que el relieve no sigue (`reglas_cuenca.estimar_tramo_plano`), con su polígono en WGS84.
+    None si no aplica o si no se pudieron consultar los cauces vecinos."""
+    from estudio import reglas_cuenca
+    if not reglas_cuenca.es_plano(r, geom_wgs84):
+        return None
+    tramo = reglas_cuenca.tramo_sin_seguir(r, geom_wgs84)
+    if tramo is None:
+        return None
+    vecinos = lineas_igac(gpd.GeoSeries([tramo], crs=CRS_TRABAJO).to_crs(CRS_GEOGRAFICO).iloc[0], margen_grados=0.04)
+    est = reglas_cuenca.estimar_tramo_plano(r, geom_wgs84, vecinos)
+    if est is None:
+        return None
+    est["poligono"] = gpd.GeoSeries([est["poligono"]], crs=CRS_TRABAJO).to_crs(CRS_GEOGRAFICO).iloc[0]
+    est["con_vecinos"] = vecinos is not None
+    return est
+
+
+def _opciones(poligono_base, area_base, poligono, area, afluentes, plano=None) -> list[dict]:
     """Opciones para elegir (A siempre es la más probable): A la cuenca con lo que tiene evidencia clara; B solo el río
     (sin los afluentes sumados), si se sumó alguno; C además con los afluentes dudosos que se pudieron delimitar."""
     sumados = [a for a in afluentes or [] if a.clara]
@@ -547,6 +575,13 @@ def _opciones(poligono_base, area_base, poligono, area, afluentes) -> list[dict]
             a_ += a.area_km2
         opciones.append({"clave": "C", "titulo": "Con afluentes dudosos", "poligono": p.wkt, "area_km2": a_,
                          "detalle": f"Suma también {nombres(dudosos)}, que no tienen evidencia suficiente"})
+    if plano:
+        opciones.append({"clave": "P", "titulo": "Con el tramo plano (estimado)",
+                         "poligono": poligono.union(plano["poligono"]).wkt, "area_km2": area + plano["area_km2"],
+                         "detalle": f"Suma ~{plano['area_km2']:.0f} km² de llanura que drena al tramo de {_coma(plano['tramo_km'])} km "
+                                    "que el relieve no sigue. Es un estimado en zona plana, no una delimitación"})
+    for k, o in enumerate(opciones):                 # letras seguidas: A, B, C…
+        o["clave"] = "ABCDEFG"[k]
     return opciones
 
 

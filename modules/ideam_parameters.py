@@ -82,34 +82,48 @@ def obtener_limites_por_frecuencia():
 
 
 _COPIA_CATALOGO = os.path.join(tempfile.gettempdir(), "descargador_ideam_catalogo.json")
+# Lista base que viaja con la app (variables y parametros del portal): ultimo recurso para que nunca arranque en blanco
+_CATALOGO_BASE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data", "catalogo_base_ideam.json")
 _ULTIMO_BUENO = {}
+# "respaldo": True mientras se muestra una lista guardada porque el IDEAM no respondio (la pantalla lo avisa);
+# "fallo_t": cuando fallo el portal por ultima vez (no se vuelve a insistir en 60 s, para no frenar cada recarga)
+ESTADO_CATALOGO = {"respaldo": False, "fallo_t": 0.0}
+
+
+def _leer_lista(ruta):
+    with open(ruta, encoding="utf-8") as f:
+        variables, parametros = json.load(f)
+    return variables, {int(k) if k.lstrip("-").isdigit() else k: x for k, x in parametros.items()}
 
 
 def _parametros_del_portal():
-    """Lo del portal, con la ultima lista buena como respaldo: si el IDEAM no responde (caida pasajera, limite por
-    IP) se sigue ofreciendo la lista que ya se habia traido, en memoria o en el disco, en vez de dejar sin variables."""
-    try:
-        resultado = _parametros_del_portal_en_vivo()
-    except Exception as e:
-        respaldo = _ULTIMO_BUENO.get("v")
-        if respaldo is None:
+    """Lo del portal, con respaldo si el IDEAM no responde (caida pasajera, limite por IP): la ultima lista buena en
+    memoria, la guardada en disco o la lista base del repositorio. Asi nunca se deja sin variables."""
+    if time.time() - ESTADO_CATALOGO["fallo_t"] > 60:
+        try:
+            resultado = _parametros_del_portal_en_vivo()
+        except Exception as e:
+            ESTADO_CATALOGO["fallo_t"] = time.time()
+            print(f"[catalogo] IDEAM sin respuesta ({e}); se usa una lista guardada", flush=True)
+        else:
+            ESTADO_CATALOGO["respaldo"] = False
+            _ULTIMO_BUENO["v"] = resultado
             try:
-                with open(_COPIA_CATALOGO, encoding="utf-8") as f:
-                    v, p = json.load(f)
-                respaldo = (v, {int(k) if k.lstrip("-").isdigit() else k: x for k, x in p.items()})
+                with open(_COPIA_CATALOGO, "w", encoding="utf-8") as f:
+                    json.dump([resultado[0], {str(k): x for k, x in resultado[1].items()}], f)
             except Exception:
-                respaldo = None
-        if respaldo is None:
-            raise
-        print(f"[catalogo] IDEAM sin respuesta ({e}); se usa la ultima lista guardada", flush=True)
-        return respaldo
-    _ULTIMO_BUENO["v"] = resultado
-    try:
-        with open(_COPIA_CATALOGO, "w", encoding="utf-8") as f:
-            json.dump([resultado[0], {str(k): x for k, x in resultado[1].items()}], f)
-    except Exception:
-        pass
-    return resultado
+                pass
+            return resultado
+    ESTADO_CATALOGO["respaldo"] = True
+    if _ULTIMO_BUENO.get("v") is not None:
+        return _ULTIMO_BUENO["v"]
+    for ruta in (_COPIA_CATALOGO, _CATALOGO_BASE):
+        try:
+            _ULTIMO_BUENO["v"] = _leer_lista(ruta)
+            return _ULTIMO_BUENO["v"]
+        except Exception:
+            continue
+    raise RuntimeError("El IDEAM no respondió y no hay una lista guardada.")
 
 
 @st.cache_data(ttl=24 * 3600, show_spinner=False)
@@ -154,6 +168,7 @@ def limpiar_catalogo():
     for funcion in (_parametros_del_portal_en_vivo, _series_especiales, obtener_limites_por_frecuencia):
         funcion.clear()
     _FALLO_ESPECIALES["t"] = 0.0
+    ESTADO_CATALOGO["fallo_t"] = 0.0
 
 
 def obtener_catalogo_parametros():

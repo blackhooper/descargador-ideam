@@ -95,8 +95,9 @@ polígono pasa a ser el área de estudio del descargador.
 - **Planicies.** Con el relleno de pysheds quedan pozos aislados en la sabana de Bogotá y la cuenca del Teusacá se cortaba
   en 337 km². Para esto se usa `acondicionar(..., robusto=True)`: relleno con pendiente mínima (Priority-Flood + epsilon,
   Barnes et al., 2014a), que no deja pozos.
-- **Ventana.** Se lee el río con un margen y se amplía hacia el lado donde la cuenca toca el borde (hasta 3 grados
-  cuadrados, ~37.000 km², unos 4 GB: el Cravo Sur, de 295 km, necesita 2,8). Un río más grande pide un punto de cierre más arriba en el estudio.
+- **Ventana.** Se lee el río con un margen y se amplía hacia el lado donde la cuenca toca el borde (hasta 1,2 grados
+  cuadrados, ~15.000 km², unos 2 GB de pico, para el tope de 2,7 GB de Streamlit Community Cloud; con más memoria se sube con
+  `ESTUDIO_MAX_GRADOS2`: el Cravo Sur, de 295 km, necesita 2,8 y llega a 4,3 GB). Un río más grande pide un punto de cierre más arriba en el estudio.
 - **Validación.** Teusacá: 359,4 km² frente a 358,24 km² del POMCA (+0,3 %), subzona Río Bogotá (2120). Siecha 50 km²,
   Neusa 428 km², ambos en la subzona Río Bogotá. Pruebas sin red: `tests/test_cuenca_rio.py`.
 

@@ -17,6 +17,7 @@ Este módulo no sabe nada de la página: recibe la geometría del río (WGS84) y
 from __future__ import annotations
 
 import math
+import os
 import re
 import tempfile
 import threading
@@ -54,7 +55,10 @@ MARGEN_RELATIVO = 0.25           # y un cuarto de lo que mide el río
 AMPLIACION_GRADOS = 0.1
 MAX_AMPLIACIONES = 6
 TOPE_ACUMULACION_RIO = 1.5       # el recorrido del agua se corta si la acumulación pasa de esto × la máxima de la línea del río
-MAX_GRADOS_CUADRADOS = 3.0       # ~37.000 km² de ventana (~40 millones de celdas de 30 m, ~4 GB): un río de 300 km cabe
+# Memoria: medido, ~97 MB por millón de celdas más ~0,6 GB de base (el Cravo Sur, 2,79 grados² = 38 millones de celdas,
+# llegó a 4,3 GB). Streamlit Community Cloud da como máximo 2,7 GB por app, así que ahí el tope es 1,2 grados² (~2,1 GB).
+# En un servidor con más memoria se sube con la variable de entorno ESTUDIO_MAX_GRADOS2 (3 alcanza para un río de 300 km).
+MAX_GRADOS_CUADRADOS = float(os.environ.get("ESTUDIO_MAX_GRADOS2", "1.2"))
 
 
 @dataclass

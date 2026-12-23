@@ -22,6 +22,7 @@ import tempfile
 from pathlib import Path
 
 import geopandas as gpd
+from shapely.geometry import Point
 import numpy as np
 import rasterio
 import rasterio.features
@@ -114,7 +115,40 @@ def receptor_del_rio(geom_wgs84, lineas):
     return None
 
 
-def delinear_quemado(r: cuenca_rio.CuencaDeRio, geom_wgs84, lineas, nombre_rio: str = "", hueco_max: int | None = None):
+def extremos_del_trazo(r: cuenca_rio.CuencaDeRio, geom_wgs84) -> dict | None:
+    """Propuesta de dónde empieza y dónde acaba el río dibujado, para que la persona la corrija: el final es el punto del
+    trazo con la cota más baja del relieve (mediana de 3x3 celdas) y el inicio es el punto del trazo más lejano de él.
+    Devuelve {"inicio": (lon, lat), "fin": (lon, lat)} o None si no hay trazo dentro del modelo de elevación."""
+    from shapely.geometry import Point
+    g = gpd.GeoSeries([geom_wgs84], crs=cuenca_rio.CRS_GEOGRAFICO).to_crs(cuenca_rio.CRS_TRABAJO).iloc[0]
+    pts = []
+    for parte in getattr(g, "geoms", [g]):
+        for sub in getattr(parte, "geoms", [parte]):
+            coords = sub.exterior.coords if sub.geom_type == "Polygon" else getattr(sub, "coords", [])
+            pts.extend(coords)
+    if not pts:
+        return None
+    pts = np.array([(p[0], p[1]) for p in pts])
+    with rasterio.open(r.dem.ruta) as src:
+        z = src.read(1).astype("float32")
+        tr = src.transform
+    filas, cols = rasterio.transform.rowcol(tr, pts[:, 0], pts[:, 1])
+    filas, cols = np.asarray(filas), np.asarray(cols)
+    ok = (filas >= 1) & (filas < z.shape[0] - 1) & (cols >= 1) & (cols < z.shape[1] - 1)
+    if ok.sum() < 2:
+        return None
+    pts, filas, cols = pts[ok], filas[ok], cols[ok]
+    cotas = np.array([np.median(z[f - 1:f + 2, c - 1:c + 2]) for f, c in zip(filas, cols)])
+    cotas[cotas == terreno.NODATA] = np.inf
+    i_fin = int(np.argmin(cotas))
+    i_ini = int(np.argmax(np.hypot(pts[:, 0] - pts[i_fin, 0], pts[:, 1] - pts[i_fin, 1])))
+    a_wgs = lambda p: tuple(float(v) for v in gpd.GeoSeries([Point(p[0], p[1])], crs=cuenca_rio.CRS_TRABAJO)
+                            .to_crs(cuenca_rio.CRS_GEOGRAFICO).iloc[0].coords[0])
+    return {"inicio": a_wgs(pts[i_ini]), "fin": a_wgs(pts[i_fin])}
+
+
+def delinear_quemado(r: cuenca_rio.CuencaDeRio, geom_wgs84, lineas, nombre_rio: str = "", hueco_max: int | None = None,
+                     fin_wgs84: tuple | None = None):
     """Cuenca con el cauce quemado hasta el receptor. Devuelve un diccionario (`cuenca`, `punto`, `cobertura`,
     `receptor`, `afluentes_quemados`, `celdas`) o None si no hay cauce que quemar."""
     g = gpd.GeoSeries([geom_wgs84], crs=cuenca_rio.CRS_GEOGRAFICO).to_crs(cuenca_rio.CRS_TRABAJO).iloc[0]
@@ -158,7 +192,13 @@ def delinear_quemado(r: cuenca_rio.CuencaDeRio, geom_wgs84, lineas, nombre_rio: 
     tam = ndimage.sum(m, etiq, range(1, n + 1))
     m = etiq == (1 + int(np.argmax(tam)))
     ys, xs = np.nonzero(m)
-    if rec is not None and (m & m_rec).sum() >= 5:
+    if fin_wgs84 is not None:
+        # la persona (o la propuesta de `extremos_del_trazo`) marcó dónde acaba el cauce: la salida es la celda del cauce más cercana
+        fx, fy = gpd.GeoSeries([Point(*fin_wgs84)], crs=cuenca_rio.CRS_GEOGRAFICO).to_crs(cuenca_rio.CRS_TRABAJO).iloc[0].coords[0]
+        fr, fc = rasterio.transform.rowcol(tr, fx, fy)
+        k = int(np.argmin(np.hypot(ys - fr, xs - fc)))
+        salida = (int(ys[k]), int(xs[k]))
+    elif rec is not None and (m & m_rec).sum() >= 5:
         # salida: el extremo del receptor más bajo (donde el río sigue hacia aguas abajo)
         cy, cx = rasterio.transform.rowcol(tr, conf.x, conf.y)
         cy = int(np.clip(cy, 0, z.shape[0] - 1))
@@ -178,7 +218,7 @@ def delinear_quemado(r: cuenca_rio.CuencaDeRio, geom_wgs84, lineas, nombre_rio: 
             cota = float(np.median(z[max(0, p[0] - 3):p[0] + 4, max(0, p[1] - 3):p[1] + 4]))
             extremos.append((cota, (int(p[0]), int(p[1]))))
         salida = min(extremos)[1]
-    else:
+    if fin_wgs84 is None and not (rec is not None and (m & m_rec).sum() >= 5):
         rec = None
         # sin receptor: el extremo del cauce más lejano de la cuenca actual (aguas abajo)
         dc = ndimage.distance_transform_edt(~raster(r.cuenca.poligono.buffer(-DENTRO_M)))

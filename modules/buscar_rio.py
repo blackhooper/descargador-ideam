@@ -130,7 +130,7 @@ def _registro_cuencas():
     return {"trabajos": trabajos.Trabajos(maximo=6), "avances": {}}
 
 
-def _lanzar_cuenca(clave, wkt):
+def _lanzar_cuenca(clave, wkt, fin=None):
     """Arranca (o recupera) el calculo de la cuenca de un rio. Devuelve (trabajo, avance)."""
     from shapely import wkt as _wkt
     from estudio import cuenca_rio
@@ -143,7 +143,7 @@ def _lanzar_cuenca(clave, wkt):
         for vieja in list(reg["avances"])[:-6]:         # las imágenes del avance pesan: solo se guardan los últimos
             reg["avances"].pop(vieja, None)
         t = reg["trabajos"].iniciar(
-            clave, lambda: cuenca_rio.cuenca_completa(_wkt.loads(wkt), avance),
+            clave, lambda: cuenca_rio.cuenca_completa(_wkt.loads(wkt), avance, fin_wgs84=fin),
             lambda e: str(e) if isinstance(e, ErrorTerreno) else "No se pudo calcular la cuenca ahora. Inténtalo de nuevo "
                                                                   "en un momento.")
     return t, reg["avances"].setdefault(clave, cuenca_rio.Avance())
@@ -192,6 +192,39 @@ def _elegir_opcion(opciones, clave):
     return por_clave[k]
 
 
+def _marcar_extremos(r, elegido, clave, fin):
+    """Inicio y final del río propuestos desde el trazo del IGAC y el relieve; la persona puede mover el final tocando el mapa y
+    recalcular (hunde el cauce dibujado hasta ahí: sale como una opción más). Sin propuesta no muestra nada."""
+    ext = r.get("extremos")
+    if not ext:
+        return
+    with st.expander(tr("Marcar dónde acaba el río"), expanded=bool(fin)):
+        st.html('<p class="y2k-hint">' + tr("El punto verde es dónde propongo que empieza el río y el rojo dónde acaba, "
+                                              "según el trazo del IGAC y el relieve. Toca el mapa para mover el final y "
+                                              "recalcula: el cauce dibujado se hunde en el relieve hasta ese punto.") + '</p>')
+        puntos = [(ext["inicio"][0], ext["inicio"][1], "#2fbf71", tr("Inicio propuesto")),
+                  (ext["fin"][0], ext["fin"][1], "#ff4d4d", tr("Final propuesto"))]
+        pend = ss.get(f"rio_fin_pend_{clave}")
+        if fin or pend:
+            marca = fin or pend
+            puntos.append((marca[0], marca[1], "#2f9bff", tr("Final marcado")))
+        salida = st_folium(map_view.mapa_previa(elegido["geom"], puntos=puntos), key=f"rio_extremos_{clave}", height=260,
+                           use_container_width=True, returned_objects=["last_clicked"])
+        click = (salida or {}).get("last_clicked")
+        if click and (click["lng"], click["lat"]) != tuple(pend or ()):
+            ss[f"rio_fin_pend_{clave}"] = (click["lng"], click["lat"])
+            st.rerun(scope="fragment")
+        if pend and pend != fin:
+            st.html(f'<p class="y2k-hint">{tr("Final marcado")}: {pend[1]:.4f}, {pend[0]:.4f}</p>')
+            if st.button(tr("Recalcular con este final"), key=f"recalcular_fin_{clave}", icon=":material/refresh:"):
+                ss[f"rio_fin_{clave}"] = pend
+                st.rerun(scope="fragment")
+        if fin and st.button(tr("Volver a la propuesta"), key=f"quitar_fin_{clave}", icon=":material/undo:"):
+            ss.pop(f"rio_fin_{clave}", None)
+            ss.pop(f"rio_fin_pend_{clave}", None)
+            st.rerun(scope="fragment")
+
+
 def _cuenca_del_rio_panel(elegido):
     """Bajo el mapa de un rio: boton para calcular su cuenca y, ya calculada, el area, a que zona hidrografica oficial
     pertenece y el boton para usarla como area. Devuelve (GeoDataFrame de la cuenca, desembocadura) si se pidio usarla,
@@ -207,9 +240,11 @@ def _cuenca_del_rio_panel(elegido):
                                               "desembocadura del río y dice a qué zona hidrográfica del IDEAM pertenece. "
                                               "Puede tardar hasta un minuto.") + '</p>')
         return None
-    t, avance = _lanzar_cuenca(clave, elegido["geom"].wkt)
+    fin = ss.get(f"rio_fin_{clave}")                        # el final que la persona marcó (lon, lat), si lo marcó
+    clave_trabajo = clave if not fin else f"{clave}_fin_{fin[0]:.4f}_{fin[1]:.4f}"
+    t, avance = _lanzar_cuenca(clave_trabajo, elegido["geom"].wkt, tuple(fin) if fin else None)
     if t.estado == "cargando":
-        _avance_de_la_cuenca(t, avance, elegido, clave)
+        _avance_de_la_cuenca(t, avance, elegido, clave_trabajo)
         time.sleep(1)
         st.rerun(scope="fragment")
     if t.estado == "error":
@@ -228,6 +263,7 @@ def _cuenca_del_rio_panel(elegido):
     for aviso in r["avisos"]:
         st.warning(tr(aviso))
     _revisiones_cuenca(r["revisiones"], r["nivel"])
+    _marcar_extremos(r, elegido, clave, fin)
     zonas = r["zonas"]
     if zonas is None:
         st.info(tr("No se pudo consultar la zonificación hidrográfica del IDEAM, pero la cuenca sí se calculó."))

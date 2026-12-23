@@ -363,6 +363,13 @@ EN = {
     "Laguna": "Lake",
     "O": "W",
     "Usar este río como área": "Use this as the study area",
+    "Marcar dónde acaba el río": "Mark where the river ends",
+    "El punto verde es dónde propongo que empieza el río y el rojo dónde acaba, según el trazo del IGAC y el relieve. Toca el mapa para mover el final y recalcula: el cauce dibujado se hunde en el relieve hasta ese punto.": "The green dot is where I propose the river starts and the red one where it ends, based on the IGAC line and the terrain. Tap the map to move the end and recalculate: the drawn channel is sunk into the terrain up to that point.",
+    "Inicio propuesto": "Proposed start",
+    "Final propuesto": "Proposed end",
+    "Final marcado": "Marked end",
+    "Recalcular con este final": "Recalculate with this end",
+    "Volver a la propuesta": "Back to the proposal",
     "Calcular la cuenca de este río": "Calculate this river's basin",
     "Delimita con el relieve (Copernicus, 30 m) todo lo que drena hasta la desembocadura del río y dice a qué zona "
     "hidrográfica del IDEAM pertenece. Puede tardar hasta un minuto.":

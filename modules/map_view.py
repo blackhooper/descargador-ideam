@@ -178,9 +178,11 @@ def mapa_base(cuenca_gdf=None, tema="claro"):
     return m
 
 
-def mapa_previa(geom):
-    """Mapa pequeno (satelite) con la geometria de un rio, laguna o embalse, para confirmar cual es en el buscador."""
-    minx, miny, maxx, maxy = geom.bounds
+def mapa_previa(geom, cuenca=None, desembocadura=None):
+    """Mapa pequeno (satelite) con la geometria de un rio, laguna o embalse, para confirmar cual es en el buscador.
+    Con `cuenca` (poligono WGS84) dibuja tambien la cuenca calculada del rio, y con `desembocadura` ((lon, lat)) el punto
+    donde cierra; el mapa se ajusta a la cuenca."""
+    minx, miny, maxx, maxy = (cuenca or geom).bounds
     m = folium.Map(tiles=None, zoom_control=True, scrollWheelZoom=False, attributionControl=False)   # los creditos van en el texto del dialogo
     esri = "https://server.arcgisonline.com/ArcGIS/rest/services/{}/MapServer/tile/{{z}}/{{y}}/{{x}}"
     folium.TileLayer(tiles=esri.format("World_Imagery"), attr=ATRIB_ESRI_SATELITE).add_to(m)
@@ -193,6 +195,13 @@ def mapa_previa(geom):
                     "features": [{"type": "Feature", "properties": {}, "geometry": g.__geo_interface__} for g in partes]},
                    style_function=lambda _: {"color": "#2f9bff", "weight": 4, "fillOpacity": .35},
                    interactive=False).add_to(m)
+    if cuenca is not None:
+        folium.GeoJson(cuenca.__geo_interface__, interactive=False,
+                       style_function=lambda _: {"color": "#ffb020", "weight": 3, "fillColor": "#ffb020",
+                                                 "fillOpacity": .15}).add_to(m)
+    if desembocadura is not None:
+        folium.CircleMarker([desembocadura[1], desembocadura[0]], radius=7, color="#ffffff", weight=2, fill=True,
+                            fill_color="#ff4d4d", fill_opacity=1, interactive=False).add_to(m)
     m.fit_bounds([[miny, minx], [maxy, maxx]], padding=(20, 20), max_zoom=15)
     return m
 

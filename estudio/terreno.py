@@ -266,15 +266,88 @@ def _grid_pysheds():
     return Grid
 
 
-def acondicionar(ruta_dem: Path) -> Flujo:
-    """Relleno de pozos y depresiones, zonas planas, dirección D8 y acumulación de flujo."""
+EPSILON_M = 1e-3     # pendiente mínima que se le da a las zonas planas en el relleno «robusto»
+
+
+def _crear_priority_flood():
+    """Relleno de depresiones con pendiente mínima (Priority-Flood + epsilon, Barnes et al., 2014a, algoritmo 3).
+
+    El agua entra por el borde del modelo y de las zonas sin dato y va subiendo por la celda más baja; cada celda que
+    quedaría plana o hundida se deja `epsilon` más alta que la celda por la que le llega la salida. Así **toda** celda
+    tiene una salida hacia el borde, aunque sea una planicie grande (la sabana de Bogotá, por ejemplo): con el relleno
+    y la resolución de zonas planas de pysheds quedan pozos aislados dentro de las planicies y ahí se corta la
+    cuenca. Se compila con numba la primera vez que se usa."""
+    import heapq
+
+    from numba import njit
+
+    @njit(cache=True)
+    def priority_flood(dem, nodata, epsilon):
+        filas, cols = dem.shape
+        salida = dem.copy()
+        cerrada = np.zeros((filas, cols), dtype=np.bool_)
+        monton = [(0.0, 0, 0)]
+        heapq.heappop(monton)
+        for f in range(filas):
+            for c in range(cols):
+                if dem[f, c] == nodata:
+                    cerrada[f, c] = True
+        # semillas: celdas con dato en el borde del modelo o junto a una zona sin dato
+        for f in range(filas):
+            for c in range(cols):
+                if cerrada[f, c] and dem[f, c] == nodata:
+                    continue
+                borde = f == 0 or c == 0 or f == filas - 1 or c == cols - 1
+                if not borde:
+                    for df in range(-1, 2):
+                        for dc in range(-1, 2):
+                            if dem[f + df, c + dc] == nodata:
+                                borde = True
+                if borde and not cerrada[f, c]:
+                    cerrada[f, c] = True
+                    heapq.heappush(monton, (dem[f, c], f, c))
+        while len(monton) > 0:
+            z, f, c = heapq.heappop(monton)
+            for df in range(-1, 2):
+                for dc in range(-1, 2):
+                    nf, nc = f + df, c + dc
+                    if nf < 0 or nc < 0 or nf >= filas or nc >= cols or cerrada[nf, nc]:
+                        continue
+                    cerrada[nf, nc] = True
+                    if salida[nf, nc] <= z + epsilon:
+                        salida[nf, nc] = z + epsilon
+                    heapq.heappush(monton, (salida[nf, nc], nf, nc))
+        return salida
+
+    return priority_flood
+
+
+_priority_flood = None
+
+
+def acondicionar(ruta_dem: Path, robusto: bool = False) -> Flujo:
+    """Relleno de pozos y depresiones, zonas planas, dirección D8 y acumulación de flujo.
+
+    `robusto`: en lugar del relleno y la resolución de zonas planas de pysheds usa el relleno con pendiente mínima
+    (`_crear_priority_flood`), que no deja pozos dentro de las planicies. Es lo que necesita una cuenca que atraviesa una
+    sabana, como la del Teusacá en su tramo bajo."""
     Grid = _grid_pysheds()
     grid = Grid.from_raster(str(ruta_dem))
     dem = grid.read_raster(str(ruta_dem))
-    sin_pozos = grid.fill_pits(dem)
-    rellenado = grid.fill_depressions(sin_pozos)
-    planas = grid.detect_flats(rellenado)
-    inclinado = grid.resolve_flats(rellenado)
+    if robusto:
+        global _priority_flood
+        if _priority_flood is None:
+            _priority_flood = _crear_priority_flood()
+        from pysheds.sview import Raster
+        base_ = np.asarray(dem, dtype="float64")
+        rellenado = Raster(_priority_flood(np.ascontiguousarray(base_), NODATA, EPSILON_M), viewfinder=dem.viewfinder)
+        planas = np.zeros(base_.shape, dtype=bool)
+        inclinado = rellenado
+    else:
+        sin_pozos = grid.fill_pits(dem)
+        rellenado = grid.fill_depressions(sin_pozos)
+        planas = grid.detect_flats(rellenado)
+        inclinado = grid.resolve_flats(rellenado)
     fdir = grid.flowdir(inclinado, dirmap=DIRMAP)
     acc = grid.accumulation(fdir, dirmap=DIRMAP)
 

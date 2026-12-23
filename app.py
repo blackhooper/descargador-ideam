@@ -734,6 +734,83 @@ def _sugerencias(texto):
     return literal + [(f"{n} · {tr(buscador_rios.TIPOS[t])}", (n, t)) for n, t in buscador_rios.sugerir(texto)]
 
 
+@st.cache_data(ttl=3600, show_spinner=False, max_entries=6)
+def _cuenca_del_rio(wkt):
+    """Cuenca propia de un rio (Copernicus 30 m) y la zonificacion hidrografica oficial a la que pertenece. Devuelve solo
+    datos simples (cabe en la cache); si el servicio de zonificacion falla, `zonas` queda en None y la cuenca se muestra
+    igual. Importa el estudio al usarse: carga pysheds y numba, que el resto de la app no necesita."""
+    from shapely import wkt as _wkt
+    from estudio import cuenca_rio
+    r = cuenca_rio.calcular(_wkt.loads(wkt))
+    poligono = r.poligono_wgs84()
+    try:
+        zonas = [vars(u) for u in cuenca_rio.zonificacion(poligono)]
+    except cuenca_rio.ErrorTerreno:
+        zonas = None
+    return {"poligono": poligono.wkt, "area_km2": r.cuenca.area_km2, "elev_min": r.cuenca.elev_min,
+            "elev_max": r.cuenca.elev_max, "desembocadura": r.desembocadura_wgs84, "cobertura": r.cobertura_cauce,
+            "avisos": r.avisos, "zonas": zonas}
+
+
+def _decimal(x, n=1):
+    """Cifra con n decimales: coma en espanol, punto en ingles (y separador de miles al reves)."""
+    texto = f"{x:,.{n}f}"
+    return texto if idioma.actual() == "en" else texto.replace(",", "X").replace(".", ",").replace("X", ".")
+
+
+def _cuenca_del_rio_panel(elegido):
+    """Bajo el mapa de un rio: boton para calcular su cuenca y, ya calculada, el area, a que zona hidrografica oficial
+    pertenece y el boton para usarla como area. Devuelve el GeoDataFrame de la cuenca si se pidio usarla, o None."""
+    from shapely import wkt as _wkt
+    clave = f"{buscador_rios.normalizar(elegido['nombre'])}_{elegido['centro'][0]:.4f}_{elegido['centro'][1]:.4f}"
+    if ss.get("rio_cuenca_clave") != clave:
+        if st.button(tr("Calcular la cuenca de este río"), width="stretch", key="calcular_cuenca_rio",
+                     icon=":material/water:"):
+            ss.rio_cuenca_clave = clave
+            st.rerun(scope="fragment")
+        st.html('<p class="y2k-hint">' + tr("Delimita con el relieve (Copernicus, 30 m) todo lo que drena hasta la "
+                                              "desembocadura del río y dice a qué zona hidrográfica del IDEAM pertenece. "
+                                              "Puede tardar hasta un minuto.") + '</p>')
+        return None
+    from estudio.terreno import ErrorTerreno
+    try:
+        with st.spinner(tr("Calculando la cuenca con el relieve…")):
+            r = _cuenca_del_rio(elegido["geom"].wkt)
+    except ErrorTerreno as e:
+        st.error(tr(str(e)))
+        return None
+    except Exception:
+        st.error(tr("No se pudo calcular la cuenca ahora. Inténtalo de nuevo en un momento."))
+        return None
+    cuenca = _wkt.loads(r["poligono"])
+    st_folium(map_view.mapa_previa(elegido["geom"], cuenca, r["desembocadura"]), key=f"rio_cuenca_mapa_{clave}",
+              height=300, use_container_width=True, returned_objects=[])
+    st.html(f'<p class="y2k-hint"><b>{tr("Cuenca propia del río")}:</b> {_decimal(r["area_km2"], 1)} km² · '
+            f'{tr("elevación")} {_num(r["elev_min"])} – {_num(r["elev_max"])} m</p>')
+    for aviso in r["avisos"]:
+        st.warning(tr(aviso))
+    zonas = r["zonas"]
+    if zonas is None:
+        st.info(tr("No se pudo consultar la zonificación hidrográfica del IDEAM, pero la cuenca sí se calculó."))
+    elif zonas:
+        z = zonas[0]
+        st.html('<p class="y2k-hint"><b>' + tr("Pertenece a") + f':</b> {escape(z["area"])} › {escape(z["zona"])} › '
+                f'{escape(z["subzona"])} ({z["cod_szh"]}) · ' + tr("{p} % de la cuenca cae en esa subzona",
+                                                                  p=_decimal(100 * z["fraccion_cuenca"], 0)) + '</p>')
+        resto = [u for u in zonas[1:] if u["fraccion_cuenca"] >= 0.01]
+        if resto:
+            st.html('<p class="y2k-hint">' + tr("También toca") + ": " + "; ".join(
+                f'{escape(u["subzona"])} ({_decimal(100 * u["fraccion_cuenca"], 0)} %)' for u in resto) + '</p>')
+    st.html('<p class="y2k-hint">' + tr("Relieve: Copernicus GLO-30 (ESA). Zonificación hidrográfica: IDEAM, 2025. El área "
+                                          "depende del modelo de elevación y de la línea del río del IGAC (1:100.000): es "
+                                          "una estimación, no una cifra oficial.") + '</p>')
+    if st.button(tr("Usar la cuenca como área"), type="primary", width="stretch", key="usar_cuenca_rio",
+                 icon=":material/check:"):
+        import geopandas as gpd
+        return gpd.GeoDataFrame(geometry=[cuenca], crs="EPSG:4326")
+    return None
+
+
 @st.dialog(tr("Buscar un río, laguna o embalse"), width="medium", on_dismiss=_cerrar_rio)
 def dialogo_rio():
     st.html('<p class="y2k-hint">' + tr("Empieza a escribir el nombre y elige una opción. Ej.: Teusacá, Bogotá, Tota") + '</p>')
@@ -772,9 +849,11 @@ def dialogo_rio():
             + (" " if elegido["es_linea"] else "")
             + tr("Hidrografía 1:100.000 del IGAC, publicada por el IDEAM. Solo una parte de los tramos tiene nombre.")
             + " " + tr("Mapa: Esri, Maxar, Earthstar Geographics, HERE, Garmin y OpenStreetMap.") + '</p>')
-    if st.button(tr("Usar este río como área") if elegido["es_linea"] else tr("Usar esta zona como área"), type="primary",
-                 width="stretch", key="usar_rio", icon=":material/check:"):
-        ss.cuenca = buscador_rios.como_area(elegido)
+    de_la_cuenca = _cuenca_del_rio_panel(elegido) if elegido["tipo"] == "drenaje" and acceso.es_desarrollador() else None
+    if de_la_cuenca is not None or st.button(
+            tr("Usar este río como área") if elegido["es_linea"] else tr("Usar esta zona como área"), type="primary",
+            width="stretch", key="usar_rio", icon=":material/check:"):
+        ss.cuenca = de_la_cuenca if de_la_cuenca is not None else buscador_rios.como_area(elegido)
         _quitar_filtro_mapa()   # un area reemplaza a las estaciones elegidas por ubicacion
         ss.version_mapa += 1
         ss.version_rio += 1

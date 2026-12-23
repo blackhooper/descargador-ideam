@@ -127,7 +127,7 @@ def _sin_red(ruta):
     return ruta.continue_()
 
 
-def abrir(navegador, servidor, errores=None, **opciones):
+def abrir(navegador, servidor, errores=None, clave=CLAVE, **opciones):
     """Pagina nueva con la sesion ya iniciada, en Parametros y con las listas cargadas."""
     contexto = navegador.new_context(**({"viewport": {"width": 1440, "height": 900}} | opciones))
     contexto.route(lambda u: not u.startswith("http://localhost"), _sin_red)
@@ -135,7 +135,7 @@ def abrir(navegador, servidor, errores=None, **opciones):
     if errores is not None:
         pagina.on("pageerror", lambda e: errores.append(str(e)))
     pagina.goto(servidor + "/?tema=claro")
-    pagina.fill("input[type=password]", CLAVE)
+    pagina.fill("input[type=password]", clave)
     pagina.keyboard.press("Enter")
     pagina.wait_for_selector(".st-key-ir_mapa button")
     pagina.wait_for_selector('.st-key-ir_mapa button[aria-disabled="false"]', timeout=60000)

@@ -360,6 +360,26 @@ EN = {
     "Laguna": "Lake",
     "O": "W",
     "Usar este río como área": "Use this as the study area",
+    "Calcular la cuenca de este río": "Calculate this river's basin",
+    "Delimita con el relieve (Copernicus, 30 m) todo lo que drena hasta la desembocadura del río y dice a qué zona "
+    "hidrográfica del IDEAM pertenece. Puede tardar hasta un minuto.":
+        "Uses the terrain (Copernicus, 30 m) to outline everything that drains to the river's mouth and tells which IDEAM "
+        "hydrographic zone it belongs to. It can take up to a minute.",
+    "Calculando la cuenca con el relieve…": "Calculating the basin from the terrain…",
+    "No se pudo calcular la cuenca ahora. Inténtalo de nuevo en un momento.":
+        "The basin could not be calculated now. Try again in a moment.",
+    "Cuenca propia del río": "River's own basin",
+    "elevación": "elevation",
+    "Pertenece a": "Belongs to",
+    "{p} % de la cuenca cae en esa subzona": "{p} % of the basin lies in that subzone",
+    "También toca": "Also touches",
+    "No se pudo consultar la zonificación hidrográfica del IDEAM, pero la cuenca sí se calculó.":
+        "The IDEAM hydrographic zoning could not be queried, but the basin was calculated.",
+    "Relieve: Copernicus GLO-30 (ESA). Zonificación hidrográfica: IDEAM, 2025. El área depende del modelo de elevación y "
+    "de la línea del río del IGAC (1:100.000): es una estimación, no una cifra oficial.":
+        "Terrain: Copernicus GLO-30 (ESA). Hydrographic zoning: IDEAM, 2025. The area depends on the elevation model and on "
+        "the IGAC river line (1:100,000): it is an estimate, not an official figure.",
+    "Usar la cuenca como área": "Use the basin as the study area",
     "Usar esta zona como área": "Use this as the study area",
     "Un río es una línea: el área será una franja de 100 m a cada lado. El buffer del panel suma las estaciones cercanas.":
         "A river is a line: the area will be a strip 100 m on each side. The panel buffer adds nearby stations.",

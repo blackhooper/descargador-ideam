@@ -70,6 +70,9 @@ EN = {
     "Sin parámetros": "No parameters",
     "No se pudo cargar la lista de variables del IDEAM.": "The IDEAM variable list could not be loaded.",
     "Reintentar": "Retry",
+    "Lista guardada de variables.": "Saved variable list.",
+    "El IDEAM no respondió, así que se muestra la última lista de variables guardada. Puede no estar al día; pulsa Reintentar para pedirla de nuevo.":
+        "The IDEAM did not respond, so the last saved variable list is shown. It may be out of date; press Retry to request it again.",
     "Serie de alta frecuencia: un mes por consulta.": "High-frequency series: one month per request.",
     "El IDEAM entrega estas series de a un mes por consulta: diez años son 120 consultas por estación. Conviene usar "
     "periodos cortos y pocas estaciones.":
@@ -335,7 +338,6 @@ EN = {
         "Pick a department or municipality and see every water body inside it, named or not. Useful to locate where a river starts.",
     "Por departamento o municipio":
         "By department or municipality",
-    "Opciones de cuenca": "Basin options",
     "Por nombre":
         "By name",
     "El servicio del IDEAM no respondió del todo: puede faltar algún resultado. Vuelve a intentarlo.":

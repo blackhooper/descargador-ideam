@@ -617,6 +617,12 @@ def pantalla_parametros():
             st.error(f"{tr('No se pudo cargar la lista de variables del IDEAM.')} {tr(_precarga['error'] or '')}".strip(),
                      icon=":material/cloud_off:")
             st.button(tr("Reintentar"), key="reintentar_catalogo", icon=":material/replay:", on_click=_reintentar_catalogo)
+        if estado_cat == "listo" and ideam_parameters.ESTADO_CATALOGO["respaldo"]:
+            estilo.aviso(tr("Lista guardada de variables."),
+                         tr("El IDEAM no respondió, así que se muestra la última lista de variables guardada. Puede no "
+                            "estar al día; pulsa Reintentar para pedirla de nuevo."), tono="info")
+            st.button(tr("Reintentar"), key="reintentar_catalogo_respaldo", icon=":material/replay:",
+                      on_click=_reintentar_catalogo)
         if param and param.get("avanzado"):
             estilo.aviso(tr("Serie de alta frecuencia: un mes por consulta."),
                          tr("El IDEAM entrega estas series de a un mes por consulta: diez años son 120 consultas por "

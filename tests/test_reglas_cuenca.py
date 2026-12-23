@@ -148,3 +148,87 @@ class Reglas(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CauceQuemado(unittest.TestCase):
+    """`estudio/cauce_quemado.py`: el fondo del cauce hundido y cuándo se ofrece la opción."""
+
+    def test_hundir_el_cauce_en_un_valle_sano_casi_no_cambia_la_cuenca(self):
+        from estudio import cauce_quemado as cq
+        with tempfile.TemporaryDirectory() as tmp:
+            dem = valle_con_afluente(Path(tmp) / "valle.tif")
+            linea = _linea_wgs84([(f, 30) for f in range(5, N - 2)])
+            r = cuenca_rio.calcular(linea, leer_dem=lambda bbox, destino: terreno.preparar_dem_propio(dem, destino, None),
+                                    carpeta=Path(tmp))
+            q = cq.delinear_quemado(r, linea, [])
+        self.assertIsNotNone(q)
+        self.assertIsNone(q["receptor"])
+        self.assertAlmostEqual(q["cuenca"].area_km2 / r.cuenca.area_km2, 1.0, delta=0.15)
+        self.assertGreaterEqual(q["cobertura"], 0.9)
+
+    def test_distancia_por_el_cauce_sigue_la_mascara(self):
+        import numpy as np
+        from estudio import cauce_quemado as cq
+        m = np.zeros((5, 8), bool)
+        m[2, :] = True
+        m[1, 3] = True
+        d = cq.distancia_por_el_cauce(m, (2, 0))
+        self.assertEqual(list(d[2]), [0, 1, 2, 3, 4, 5, 6, 7])
+        self.assertAlmostEqual(d[1, 3], 2 + 2 ** 0.5)
+        self.assertTrue(np.isinf(d[0, 0]))                    # fuera del cauce no se llega
+
+    def test_el_fondo_no_sube_hacia_aguas_abajo_y_respeta_el_tope(self):
+        import numpy as np
+        from estudio import cauce_quemado as cq
+        m = np.zeros((3, 8), bool)
+        m[1, :] = True
+        z = np.full(m.shape, 100.0, dtype="float32")
+        z[1, :] = [100, 101, 102, 103, 102, 105, 106, 107]    # un hoyo (102) aguas arriba del montículo (103)
+        d = cq.distancia_por_el_cauce(m, (1, 0))
+        piso = cq.fondo_sin_subir(m, d, z)[1]
+        self.assertTrue(all(piso[i] <= piso[i + 1] for i in range(7)))   # nunca más bajo aguas aguas arriba
+        self.assertTrue(all(piso[i] <= z[1, i] - cq.BAJA_M for i in range(8)))
+        z[1, 7] = 1000.0                                      # un terreno altísimo: el fondo no baja más del tope
+        piso = cq.fondo_sin_subir(m, d, z)[1]
+        self.assertTrue(all(piso[i] >= z[1, i] - cq.TOPE_M for i in range(8)))
+
+    def test_el_receptor_es_el_cauce_con_nombre_mucho_mas_largo_que_toca_al_rio(self):
+        from estudio import cauce_quemado as cq
+        rio = _linea_wgs84([(f, 30) for f in range(5, 40)])
+        largo = _linea_wgs84([(40, c) for c in range(0, 80)])
+        corto = _linea_wgs84([(40, 20), (41, 22)])
+        self.assertIsNone(cq.receptor_del_rio(rio, [("Quebrada", corto), (None, largo)]))
+        self.assertIsNone(cq.receptor_del_rio(rio, [("Lejos", _linea_wgs84([(300, c) for c in range(0, 80)]))]))
+        rec = cq.receptor_del_rio(rio, [("Río Grande", largo)])
+        self.assertEqual(rec[0] if rec else None, "Río Grande")
+
+    def test_solo_se_ofrece_si_la_desembocadura_falla_y_mejora(self):
+        from unittest import mock
+        from estudio import cuenca_rio as cr
+        rio = _linea_wgs84([(f, 30) for f in range(5, 40)])
+        r = mock.Mock()
+        with mock.patch.object(rc, "revisar_desembocadura", return_value=rc.Revision("Desembocadura", rc.PASA, "")), \
+                mock.patch.object(cr, "lineas_igac", side_effect=AssertionError("no debe pedir cauces si pasa")):
+            self.assertIsNone(cr._cuenca_quemada(r, rio))
+        with mock.patch.object(rc, "revisar_desembocadura", return_value=rc.Revision("Desembocadura", rc.FALLA, "")), \
+                mock.patch.object(cr, "lineas_igac", return_value=None):
+            self.assertIsNone(cr._cuenca_quemada(r, rio))     # sin cauces del IGAC no hay qué hundir
+
+    def test_un_fallo_adentro_no_tumba_la_cuenca_normal(self):
+        from unittest import mock
+        from estudio import cauce_quemado, cuenca_rio as cr
+        rio = _linea_wgs84([(f, 30) for f in range(5, 40)])
+        with mock.patch.object(rc, "revisar_desembocadura", return_value=rc.Revision("Desembocadura", rc.FALLA, "")), \
+                mock.patch.object(cr, "lineas_igac", return_value=[]), \
+                mock.patch.object(cauce_quemado, "delinear_quemado", side_effect=ValueError("x")):
+            self.assertIsNone(cr._cuenca_quemada(mock.Mock(), rio))
+
+    def test_la_opcion_q_sale_con_su_letra(self):
+        from shapely.geometry import box
+        base = box(0, 0, 1, 1)
+        q = {"poligono": box(0, 0, 1, 2), "area_km2": 20.0, "receptor": "Río Bogotá"}
+        ops = cuenca_rio._opciones(base, 10.0, base, 10.0, None, None, q)
+        self.assertEqual([o["clave"] for o in ops], ["A", "B"])
+        self.assertIn("Río Bogotá", ops[1]["detalle"])
+        self.assertEqual(ops[1]["area_km2"], 20.0)
+        self.assertEqual([o["clave"] for o in cuenca_rio._opciones(base, 10.0, base, 10.0, None, None)], ["A"])

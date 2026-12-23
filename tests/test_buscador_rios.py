@@ -167,3 +167,31 @@ def test_unir_pone_primero_los_rios_con_el_nombre_pedido_y_junta_los_avisos():
     cands, truncado, incompleta = b.unir("tota", (rio, False, False), (laguna, True, True))
     assert [c["nombre"] for c in cands] == ["Río Tota", "Laguna de Tota"]      # el nombre igual a «tota» (rio) primero
     assert truncado and incompleta
+
+
+def test_si_el_servidor_falla_a_ratos_se_reintenta_y_se_logra(monkeypatch):
+    llamadas = []
+
+    class Resp:
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {"features": []}
+
+    def get(url, params=None, timeout=None):
+        llamadas.append(url)
+        if len(llamadas) < b.INTENTOS:
+            raise b.requests.Timeout("lento")
+        return Resp()
+
+    monkeypatch.setattr(b.requests, "get", get)
+    monkeypatch.setattr(b.time, "sleep", lambda s: None)
+    assert b._consultar(0, "1=1") == ([], False) and len(llamadas) == b.INTENTOS
+
+
+def test_si_ninguna_capa_responde_el_mensaje_dice_por_que(monkeypatch):
+    monkeypatch.setattr(b.requests, "get", lambda *a, **k: (_ for _ in ()).throw(b.requests.Timeout("lento")))
+    monkeypatch.setattr(b.time, "sleep", lambda s: None)
+    with pytest.raises(b.ErrorBusqueda, match="tiempo agotado"):
+        b.buscar("Caucayá")

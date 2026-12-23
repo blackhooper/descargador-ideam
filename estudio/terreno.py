@@ -67,8 +67,8 @@ def _validar_bbox(bbox):
     if not (-180 <= o < e <= 180 and -90 <= s < n <= 90):
         raise ErrorTerreno("El rectángulo del área no es válido: revisa que el oeste sea menor que el este y el sur "
                            "menor que el norte.")
-    if (e - o) * (n - s) > 4.0:
-        raise ErrorTerreno("El área es demasiado grande (más de unos 50.000 km²). Marca una zona más pequeña "
+    if (e - o) * (n - s) > 8.0:
+        raise ErrorTerreno("El área es demasiado grande (más de unos 100.000 km²). Marca una zona más pequeña "
                            "alrededor de la cuenca.")
     return o, s, e, n
 
@@ -96,7 +96,8 @@ def _reproyectar(origen, transform_origen, crs_origen, bbox_wgs84, nodata_origen
     rasterio.warp.reproject(
         origen, salida, src_transform=transform_origen, src_crs=crs_origen, src_nodata=nodata_origen,
         dst_transform=transform, dst_crs=CRS_TRABAJO, dst_nodata=NODATA,
-        resampling=rasterio.warp.Resampling.bilinear)
+        resampling=(rasterio.warp.Resampling.average if resolucion > 1.5 * RESOLUCION_M
+                    else rasterio.warp.Resampling.bilinear))
     # Recorta al rectángulo pedido (la reproyección deja esquinas fuera del área)
     rect = rasterio.warp.transform_geom(CRS_GEOGRAFICO, CRS_TRABAJO, box(*bbox_wgs84).__geo_interface__)
     fuera = ~rasterio.features.geometry_mask([rect], (filas, columnas), transform, invert=True)
@@ -113,7 +114,7 @@ def _reproyectar(origen, transform_origen, crs_origen, bbox_wgs84, nodata_origen
                         round(100 * (1 - validos.size / max(1, (~fuera).sum())), 2))
 
 
-def leer_copernicus(bbox, destino: Path, abrir=rasterio.open, avisar=None) -> DemPreparado:
+def leer_copernicus(bbox, destino: Path, abrir=rasterio.open, avisar=None, resolucion: float = RESOLUCION_M) -> DemPreparado:
     """Lee solo la ventana del área desde Copernicus GLO-30 en línea (sin bajar la tesela completa).
 
     `avisar(evento, **datos)`, si se da, cuenta lo que va pasando para mostrarlo: «conectando» y «abierta» (con el
@@ -142,9 +143,10 @@ def leer_copernicus(bbox, destino: Path, abrir=rasterio.open, avisar=None) -> De
             for f in fuentes_abiertas:
                 f.close()
     avisar("reproyectando", filas=int(mosaico.shape[1]), columnas=int(mosaico.shape[2]))
-    dem = _reproyectar(mosaico[0], transform, CRS_GEOGRAFICO, bbox, NODATA, destino)
+    dem = _reproyectar(mosaico[0], transform, CRS_GEOGRAFICO, bbox, NODATA, destino, resolucion=resolucion)
     dem.fuente = "copernicus_glo30"
-    dem.descripcion = "Copernicus GLO-30 (ESA), 30 m, leído en línea"
+    dem.descripcion = ("Copernicus GLO-30 (ESA), 30 m, leído en línea" if resolucion == RESOLUCION_M else
+                       f"Copernicus GLO-30 (ESA), 30 m, promediado a celdas de {resolucion:.0f} m")
     if faltan:
         dem.notas.append(f"{len(faltan)} tesela(s) no existen (mar abierto) y quedan sin dato.")
     return dem

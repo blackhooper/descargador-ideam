@@ -59,6 +59,11 @@ TOPE_ACUMULACION_RIO = 1.5       # el recorrido del agua se corta si la acumulac
 # llegó a 4,3 GB). Streamlit Community Cloud da como máximo 2,7 GB por app, así que ahí el tope es 1,2 grados² (~2,1 GB).
 # En un servidor con más memoria se sube con la variable de entorno ESTUDIO_MAX_GRADOS2 (3 alcanza para un río de 300 km).
 MAX_GRADOS_CUADRADOS = float(os.environ.get("ESTUDIO_MAX_GRADOS2", "1.2"))
+# Un río más grande se calcula con celdas más gruesas, para que quepa en la misma memoria: 60 m hasta 4 veces la ventana de
+# 30 m (misma cantidad de celdas) y 90 m hasta 6 veces. Medido: Cravo Sur (5.148 km² oficiales) a 60 m coincide 0,90 y a
+# 90 m solo 0,76; ríos de montaña pierden 0 a 2 puntos a 90 m.
+FACTOR_VENTANA_GRUESA = 6
+RESOLUCIONES_GRUESAS = ((4, 60.0), (FACTOR_VENTANA_GRUESA, 90.0))
 
 
 @dataclass
@@ -228,12 +233,20 @@ def ventana_inicial(geom_wgs84) -> tuple:
     return bbox
 
 
+def _resolucion_para(bbox) -> float:
+    """30 m si la ventana cabe en la memoria con celdas de 30 m; si no, 60 o 90 m (ver `RESOLUCIONES_GRUESAS`)."""
+    grados2 = (bbox[2] - bbox[0]) * (bbox[3] - bbox[1])
+    if grados2 <= MAX_GRADOS_CUADRADOS:
+        return terreno.RESOLUCION_M
+    return next((m for factor, m in RESOLUCIONES_GRUESAS if grados2 <= factor * MAX_GRADOS_CUADRADOS), RESOLUCIONES_GRUESAS[-1][1])
+
+
 def _comprobar_tamano(bbox):
     grados2 = (bbox[2] - bbox[0]) * (bbox[3] - bbox[1])
-    if grados2 > MAX_GRADOS_CUADRADOS:
+    if grados2 > MAX_GRADOS_CUADRADOS * FACTOR_VENTANA_GRUESA:
         raise ErrorTerreno(
             f"La cuenca de este río es demasiado grande para calcularla aquí (la ventana pasaría de "
-            f"{MAX_GRADOS_CUADRADOS * 12_300:,.0f} km²).".replace(",", ".") +
+            f"{MAX_GRADOS_CUADRADOS * FACTOR_VENTANA_GRUESA * 12_300:,.0f} km²).".replace(",", ".") +
             " Usa el estudio hidrológico con un punto de cierre más arriba, o elige un afluente.")
 
 
@@ -247,6 +260,7 @@ def mascara_del_rio(flujo: terreno.Flujo, geom_wgs84, tolerancia_celdas: int = T
     mascara = rasterio.features.rasterize([(g, 1) for g in partes], out_shape=flujo.forma, transform=flujo.transform,
                                           fill=0, all_touched=True, dtype="uint8").astype(bool)
     if tolerancia_celdas > 0:
+        tolerancia_celdas = max(1, round(tolerancia_celdas * terreno.RESOLUCION_M / abs(flujo.transform.a)))   # en metros
         mascara = ndimage.binary_dilation(mascara, structure=np.ones((3, 3), bool), iterations=tolerancia_celdas)
     return mascara
 
@@ -289,6 +303,7 @@ def ubicar_desembocadura(flujo: terreno.Flujo, geom_wgs84, salto: float = SALTO_
     mascara = mascara_del_rio(flujo, geom_wgs84)
     if mascara.sum() < 4:
         raise ErrorTerreno("El río no cae dentro del modelo de elevación.")
+    hueco_max = max(1, round(hueco_max * terreno.RESOLUCION_M / abs(flujo.transform.a)))      # en metros, no en celdas
     acc = np.asarray(flujo.acc, dtype="float64").ravel()
     destino = terreno._destinos(flujo, np.ones(flujo.forma, dtype=bool))
     plano = mascara.ravel()
@@ -423,7 +438,7 @@ def _mostrar_flujo(avance: Avance, flujo: terreno.Flujo, rej, ventana_km2: float
 
 
 def calcular(geom_wgs84, leer_dem=terreno.leer_copernicus, carpeta: Path | None = None,
-             avance: Avance | None = None) -> CuencaDeRio:
+             avance: Avance | None = None, resolucion_m: float | None = None) -> CuencaDeRio:
     """Cuenca propia de un río. Lee el modelo de elevación de una ventana alrededor del río y, si la cuenca sale
     cortada por el borde, amplía la ventana hacia ese lado y repite (hasta MAX_AMPLIACIONES veces o hasta que la
     ventana ya no quepa)."""
@@ -433,14 +448,15 @@ def calcular(geom_wgs84, leer_dem=terreno.leer_copernicus, carpeta: Path | None 
     avisos = []
     for ampliaciones in range(MAX_AMPLIACIONES + 1):
         ancho, alto = _km(bbox)
+        res = resolucion_m or _resolucion_para(bbox)
         avance.dato("ventana", bbox)
-        avance.paso("relieve", f"Copernicus GLO-30 (ESA), 30 m, desde copernicus-dem-30m.s3.amazonaws.com. Solo se lee la "
+        avance.paso("relieve", f"Copernicus GLO-30 (ESA), {'30 m' if res == terreno.RESOLUCION_M else f'30 m promediado a {res:.0f} m porque la cuenca es muy grande'}, desde copernicus-dem-30m.s3.amazonaws.com. Solo se lee la "
                                f"ventana del mapa: {ancho:.0f} × {alto:.0f} km."
                     + (f" Ampliada {ampliaciones} {'vez' if ampliaciones == 1 else 'veces'} porque la cuenca tocaba el "
                        "borde." if ampliaciones else ""))
         avance.evento("ventana", bbox=list(bbox), ancho_km=round(ancho), alto_km=round(alto), ampliaciones=ampliaciones)
         if leer_dem is terreno.leer_copernicus:
-            dem = leer_dem(bbox, carpeta / f"dem_{ampliaciones}.tif", avisar=_avisar_copernicus(avance))
+            dem = leer_dem(bbox, carpeta / f"dem_{ampliaciones}.tif", avisar=_avisar_copernicus(avance), resolucion=res)
         else:
             dem = leer_dem(bbox, carpeta / f"dem_{ampliaciones}.tif")
         rej = _mostrar_relieve(avance, dem)
@@ -471,6 +487,9 @@ def calcular(geom_wgs84, leer_dem=terreno.leer_copernicus, carpeta: Path | None 
                           "área saldría menor que la real.")
             break
         bbox = nueva
+    if res != terreno.RESOLUCION_M:
+        avisos.append(f"La cuenca es muy grande para la memoria: se calculó con celdas de {res:.0f} m en vez de 30 m. En ríos "
+                      "medidos el área cambió pocos puntos, pero los límites son menos finos.")
     lon, lat = _a_wgs84(punto.x, punto.y)
     if cobertura < COBERTURA_MINIMA:
         avisos.append(f"Solo el {cobertura:.0%} del río dibujado por el IGAC cae dentro de la cuenca calculada: el río del "

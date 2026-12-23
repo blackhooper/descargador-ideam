@@ -73,6 +73,40 @@ class Calculo(unittest.TestCase):
             self.assertGreater(r.cuenca.area_km2, 1.0)
             self.assertTrue(r.poligono_wgs84().contains(linea.interpolate(.5, normalized=True)))
 
+    def test_la_cuenca_completa_trae_las_revisiones_de_las_reglas(self):
+        with tempfile.TemporaryDirectory() as t:
+            dem = valle_con_afluente(Path(t) / "valle.tif")
+            linea = _linea_wgs84([(f, 30) for f in range(5, N - 2)])
+            from unittest import mock
+            with mock.patch.object(cuenca_rio, "zonificacion", side_effect=terreno.ErrorTerreno("sin red")):
+                d = cuenca_rio.cuenca_completa(linea, leer_dem=lambda bbox, destino: terreno.preparar_dem_propio(dem, destino, None),
+                                               carpeta=Path(t))
+            self.assertIn(d["nivel"], ("alta", "revisar", "baja"))
+            self.assertIn("Río completo", [x["regla"] for x in d["revisiones"]])
+
+
+class AvanceVisible(unittest.TestCase):
+    def test_los_pasos_se_marcan_en_orden_y_al_repetir_uno_los_siguientes_vuelven_a_pendiente(self):
+        a = cuenca_rio.Avance()
+        a.paso("relieve", "descargando")
+        a.paso("preparar")
+        pasos, _, _ = a.instantanea()
+        self.assertEqual([p["estado"] for p in pasos], ["hecho", "activo", "pendiente", "pendiente", "pendiente"])
+        a.paso("relieve", "ampliada")           # la cuenca tocó el borde: se vuelve a leer
+        pasos, _, _ = a.instantanea()
+        self.assertEqual([p["estado"] for p in pasos], ["activo", "pendiente", "pendiente", "pendiente", "pendiente"])
+        a.terminar()
+        self.assertTrue(all(p["estado"] == "hecho" for p in a.instantanea()[0]))
+
+    def test_calcular_informa_la_ventana_la_desembocadura_y_la_cuenca(self):
+        with tempfile.TemporaryDirectory() as t:
+            dem = valle_con_afluente(Path(t) / "valle.tif")
+            a = cuenca_rio.Avance()
+            cuenca_rio.calcular(_linea_wgs84([(f, 30) for f in range(5, N - 2)]), avance=a, carpeta=Path(t),
+                                leer_dem=lambda bbox, destino: terreno.preparar_dem_propio(dem, destino, None))
+            _, datos, _ = a.instantanea()
+            self.assertEqual({"ventana", "desembocadura", "poligono"}, set(datos))
+
 
 class Zonificacion(unittest.TestCase):
     def test_reparte_la_cuenca_entre_subzonas(self):

@@ -365,7 +365,6 @@ EN = {
     "hidrográfica del IDEAM pertenece. Puede tardar hasta un minuto.":
         "Uses the terrain (Copernicus, 30 m) to outline everything that drains to the river's mouth and tells which IDEAM "
         "hydrographic zone it belongs to. It can take up to a minute.",
-    "Calculando la cuenca con el relieve…": "Calculating the basin from the terrain…",
     "No se pudo calcular la cuenca ahora. Inténtalo de nuevo en un momento.":
         "The basin could not be calculated now. Try again in a moment.",
     "Cuenca propia del río": "River's own basin",
@@ -380,6 +379,7 @@ EN = {
         "Terrain: Copernicus GLO-30 (ESA). Hydrographic zoning: IDEAM, 2025. The area depends on the elevation model and on "
         "the IGAC river line (1:100,000): it is an estimate, not an official figure.",
     "Usar la cuenca como área": "Use the basin as the study area",
+    "Lleva {s} s. Puedes cerrar esta ventana: el cálculo sigue.": "{s} s so far. You can close this window: the calculation keeps going.",
     "Usar esta zona como área": "Use this as the study area",
     "Un río es una línea: el área será una franja de 100 m a cada lado. El buffer del panel suma las estaciones cercanas.":
         "A river is a line: the area will be a strip 100 m on each side. The panel buffer adds nearby stations.",

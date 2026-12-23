@@ -254,3 +254,29 @@ def test_buscar_lo_escrito_muestra_primero_los_rios_y_luego_termina_de_cargar(pa
     pagina.wait_for_selector("text=Cargando más resultados", state="detached", timeout=60000)
     dialogo.locator(".st-key-usar_rio button").click()
     pagina.wait_for_selector(".st-key-preparar button:visible:not([disabled])", timeout=60000)
+
+
+def test_calcular_la_cuenca_de_un_rio_muestra_el_avance_y_luego_el_resultado(navegador, servidor):
+    errores = []
+    pagina = abrir(navegador, servidor, errores, clave="desarrollador-prueba")
+    pagina.click(".st-key-ir_mapa button")
+    pagina.wait_for_selector('[data-y2k-menu="dibujo"]:visible', timeout=30000)
+    pagina.locator('[data-y2k-menu="dibujo"]:visible').click()
+    pagina.locator("[data-y2k-buscar-rio]:visible").first.click()
+    dialogo = pagina.locator('[data-testid="stDialog"]')
+    marco = dialogo.frame_locator("iframe").first
+    caja = marco.get_by_role("combobox")
+    caja.click()
+    caja.press_sequentially("teusa", delay=60)
+    marco.get_by_text("Río Teusacá · Río o quebrada").first.click(timeout=20000)
+    dialogo.locator(".st-key-calcular_cuenca_rio button").click(timeout=30000)
+    # no hay pantalla de carga: se ve cada paso, con lo que hace, mientras corre
+    dialogo.get_by_text("Leer el relieve").wait_for(timeout=10000)
+    dialogo.get_by_text("Preparar el relieve").wait_for(timeout=10000)
+    assert "Lleva" in dialogo.inner_text()
+    dialogo.locator(".st-key-usar_cuenca_rio button").wait_for(timeout=60000)
+    assert "Río Bogotá" in dialogo.inner_text() and "359,4" in dialogo.inner_text()
+    dialogo.locator(".st-key-usar_cuenca_rio button").click()
+    pagina.wait_for_selector('[data-testid="stDialog"]', state="detached", timeout=20000)
+    pagina.context.close()
+    assert not errores

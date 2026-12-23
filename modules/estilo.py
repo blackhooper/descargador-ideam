@@ -4,7 +4,7 @@ from pathlib import Path
 
 import streamlit as st
 
-from modules import acceso, guion, idioma
+from modules import acceso, guion, idioma, version_app
 from modules.idioma import tr
 
 # ===========================================================================
@@ -562,7 +562,8 @@ def pie_inicio(texto_legal):
        f'<span class="ver">{tr("Ver condiciones")}</span></summary><div><p>{texto_legal}</p></div></details>'
        f'<details class="y2k-det"><summary><span>{tr("Archivos del catálogo del IDEAM")}</span>'
        f'<span class="ver">{tr("Ver descargas")}</span></summary><div>{_enlaces_recursos()}</div></details>'
-       f'<p><a href="app/static/manual.html" target="_blank" rel="noopener">{tr("Manual de usuario")}</a></p></footer>')
+       f'<p><a href="app/static/manual.html" target="_blank" rel="noopener">{tr("Manual de usuario")}</a>'
+       f' · <span class="y2k-version">{escape(version_app.VERSION)}</span></p></footer>')
 
 
 # ---------------------------------------------------------------------------

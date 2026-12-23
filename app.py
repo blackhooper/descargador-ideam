@@ -2,6 +2,7 @@ import json
 import os
 import re
 import threading
+import traceback
 import time
 from datetime import date
 
@@ -129,7 +130,9 @@ def _iniciar_precarga_servidor():
         try:
             ideam_parameters.obtener_catalogo_parametros()
         except Exception as e:  # sin red o IDEAM caido: se ofrece reintentar
-            estado["error"] = str(e)
+            print("[precarga] No se pudo cargar la lista de variables:\n" + traceback.format_exc(), flush=True)
+            estado["error"] = f"{type(e).__name__}: {e}"
+            estado["t"] = time.time()
         finally:
             estado["listo"] = True
 
@@ -173,6 +176,9 @@ def _reintentar_catalogo():
 
 
 _precarga = _iniciar_precarga_servidor()
+if _precarga["error"] and time.time() - _precarga.get("t", 0) > 60:   # un fallo viejo no se queda para siempre
+    _reintentar_catalogo()
+    _precarga = _iniciar_precarga_servidor()
 
 # Condiciones de uso de los datos (terminos del portal DHIME)
 # Maximo de estaciones que se evaluan a la vez en el mapa (el departamento con mas estaciones tiene unas 900)
@@ -581,7 +587,7 @@ def pantalla_parametros():
             try:
                 catalogo_param = ideam_parameters.obtener_catalogo_parametros()
             except Exception as e:
-                estado_cat, _precarga["error"] = "error", str(e)
+                estado_cat, _precarga["error"] = "error", f"{type(e).__name__}: {e}"
         if estado_cat == "cargando":
             pendientes.append(lambda: not _precarga["listo"])
         vacio = tr("No disponible") if estado_cat == "error" else None
@@ -614,7 +620,7 @@ def pantalla_parametros():
                              vacio or (tr("Sin parámetros") if cargada else tr("Parámetro")), defecto=logica.por_defecto(params, "PRECIPITACION|PTPM_CON"))
         param = params.get(clave) if clave else None
         if estado_cat == "error":
-            st.error(f"{tr('No se pudo cargar la lista de variables del IDEAM.')} {tr(_precarga['error'] or '')}".strip(),
+            st.error(f"{tr('No se pudo cargar la lista de variables del IDEAM.')} {tr(_precarga['error'] or '')} ({version_app.VERSION})".strip(),
                      icon=":material/cloud_off:")
             st.button(tr("Reintentar"), key="reintentar_catalogo", icon=":material/replay:", on_click=_reintentar_catalogo)
         if estado_cat == "listo" and ideam_parameters.ESTADO_CATALOGO["respaldo"]:

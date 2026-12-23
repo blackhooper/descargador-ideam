@@ -102,6 +102,16 @@ class Calculo(unittest.TestCase):
         self.assertEqual([o["area_km2"] for o in todo], [110.0, 100.0, 111.0])
         self.assertIn("Totuí", todo[0]["detalle"])
 
+    def test_opcion_de_tramo_plano_va_al_final_con_letras_seguidas(self):
+        from shapely.geometry import box
+        base, llanura = box(0, 0, 1, 1), box(1, 0, 2, 1)
+        plano = {"poligono": llanura, "area_km2": 14.5, "tramo_km": 3.0}
+        o = cuenca_rio._opciones(base, 372.0, base, 372.0, [], plano)
+        self.assertEqual([x["clave"] for x in o], ["A", "B"])
+        self.assertEqual(o[1]["area_km2"], 386.5)
+        self.assertIn("estimado", o[1]["detalle"])
+        self.assertIn("3,0 km", o[1]["detalle"])
+
     def test_lineas_igac_reintenta_y_devuelve_none_si_el_servicio_no_responde(self):
         import requests
         from unittest import mock

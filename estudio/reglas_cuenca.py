@@ -372,3 +372,95 @@ def revision_afluentes(afluentes: list[Afluente] | None) -> Revision:
     if dudosos:
         partes.append("Sin sumar por falta de evidencia: " + "; ".join(f"{a.nombre} ({a.motivo})" for a in dudosos) + ".")
     return Revision(nombre, AVISA if dudosos else PASA, " ".join(partes))
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Tramo plano que el relieve no sigue (regla 9)
+# ---------------------------------------------------------------------------------------------------------------
+PLANO_COTA_M = 10.0               # la llanura estimada llega hasta 10 m sobre la cota más baja del tramo dibujado
+PLANO_DISTANCIA_MAX_M = 3000.0    # y hasta 3 km del tramo
+PLANO_TRAMO_MIN_M = 1000.0        # el tramo dibujado que falta debe medir al menos 1 km
+
+
+def tramo_sin_seguir(r: cuenca_rio.CuencaDeRio, geom_wgs84):
+    """Parte del río dibujado que queda fuera de la cuenca (a más de 300 m adentro del borde), en EPSG:9377. None si no
+    hay, si mide menos de `PLANO_TRAMO_MIN_M` o si no toca la cuenca (no es una continuación del río)."""
+    import geopandas as gpd
+    rio = gpd.GeoSeries([geom_wgs84], crs=terreno.CRS_GEOGRAFICO).to_crs(terreno.CRS_TRABAJO).iloc[0]
+    tramo = rio.difference(r.cuenca.poligono.buffer(-300))
+    if tramo.is_empty or tramo.length < PLANO_TRAMO_MIN_M or tramo.distance(r.cuenca.poligono) > 300:
+        return None
+    return tramo
+
+
+def es_plano(r: cuenca_rio.CuencaDeRio, geom_wgs84) -> bool:
+    """El mensaje de `revisar_desembocadura` dice «casi plano» cuando el tramo que falta baja poco."""
+    rev = revisar_desembocadura(r, geom_wgs84)
+    return rev.estado != PASA and "casi plano" in rev.mensaje
+
+
+def estimar_tramo_plano(r: cuenca_rio.CuencaDeRio, geom_wgs84, lineas: list[tuple[str, object]] | None):
+    """Regla 9. Si el río dibujado sigue más allá del cierre por una llanura casi plana, el relieve (D8) manda el agua
+    de la llanura a otro lado y la cuenca queda corta. Estimación: se suman las celdas de la llanura (hasta
+    `PLANO_COTA_M` sobre la cota más baja del tramo, a menos de `PLANO_DISTANCIA_MAX_M` de él), conectadas con el
+    tramo, que están más cerca de él que de cualquier otro cauce largo del IGAC (`lineas`) y que no son ya de la cuenca.
+    Devuelve {"poligono" (EPSG:9377), "area_km2", "tramo_km", "cota_m"} o None si no aplica. Es un estimado, no una
+    delimitación: los parámetros son fijos y no se ajustaron a ningún río."""
+    import geopandas as gpd
+    from scipy import ndimage
+    from shapely.geometry import shape as _shape
+    from shapely.ops import unary_union
+    if not es_plano(r, geom_wgs84):
+        return None
+    tramo = tramo_sin_seguir(r, geom_wgs84)
+    if tramo is None:
+        return None
+    f = r.flujo
+
+    def rasterizar(geoms):
+        geoms = [g for g in geoms if not g.is_empty]
+        if not geoms:
+            return np.zeros(f.forma, dtype=bool)
+        return rasterio.features.rasterize([(g, 1) for g in geoms], out_shape=f.forma, transform=f.transform, fill=0,
+                                           all_touched=True).astype(bool)
+    m_tramo = rasterizar(getattr(tramo, "geoms", [tramo]))
+    dem = np.asarray(f.dem, dtype="float64")
+    valido = dem != terreno.NODATA
+    if not (m_tramo & valido).any():
+        return None
+    cota = float(np.min(dem[m_tramo & valido]))
+    paso = f.transform.a
+    d_tramo = ndimage.distance_transform_edt(~m_tramo) * paso
+    d_otras = np.full(f.forma, np.inf)
+    from shapely import make_valid
+    rio_m = gpd.GeoSeries([geom_wgs84], crs=terreno.CRS_GEOGRAFICO).to_crs(terreno.CRS_TRABAJO).iloc[0]
+    propio = unary_union([make_valid(x).buffer(100) for x in getattr(rio_m, 'geoms', [rio_m]) if not x.is_empty])
+    largas = []
+    if lineas:
+        proy = gpd.GeoSeries([g for n, g in lineas if g is not None and not g.is_empty],
+                             crs=terreno.CRS_GEOGRAFICO).to_crs(terreno.CRS_TRABAJO)
+        def es_propia(g):
+            try:
+                return make_valid(g).intersection(propio).length >= 0.5 * g.length
+            except Exception:                                  # geometría rota del servicio: se toma como ajena
+                return False
+        largas = [g for g in proy if g.length >= 3000 and not es_propia(g)]
+    if largas:
+        d_otras = ndimage.distance_transform_edt(~rasterizar(largas)) * paso
+    plano = valido & (dem <= cota + PLANO_COTA_M) & ~r.cuenca.mascara & (d_tramo < PLANO_DISTANCIA_MAX_M) & (d_tramo < d_otras)
+    etiquetas, _ = ndimage.label(plano)
+    tocan = set(np.unique(etiquetas[ndimage.binary_dilation(m_tramo, iterations=2)])) - {0}
+    if not tocan:
+        return None
+    sel = np.isin(etiquetas, list(tocan))
+    area = float(sel.sum() * f.area_celda_km2)
+    if area <= 0:
+        return None
+    poligono = unary_union([_shape(g) for g, v in rasterio.features.shapes(sel.astype("uint8"), mask=sel,
+                                                                           transform=f.transform) if v == 1])
+    # largo del tramo: distancia en línea recta del cierre a lo más lejano que se dibuja (el perímetro de un cauce doble
+    # contaría las dos orillas)
+    p0 = r.cuenca.punto
+    lejos = max(float(np.hypot(x - p0.x, y - p0.y)) for g in getattr(tramo, "geoms", [tramo]) for x, y in (
+        g.exterior.coords if g.geom_type == "Polygon" else g.coords))
+    return {"poligono": poligono, "area_km2": area, "tramo_km": lejos / 1000, "cota_m": cota}

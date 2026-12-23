@@ -47,7 +47,7 @@ bibliografía en APA 7.
 
 ## Etapa 1, paso a paso
 
-1. **Área de trabajo.** Se marca con un rectángulo en el mapa, un archivo o coordenadas. Si la cuenca toca el borde, la página ofrece ampliar el área y vuelve a delimitar.
+1. **Área de trabajo.** Se busca un río, laguna o zona con el mismo buscador del descargador (`modules/buscar_rio.py`; con «Calcular la cuenca de este río» el punto de cierre es la desembocadura y la cuenca se delimita sola), o se marca con un rectángulo o polígono en el mapa (el mismo del descargador: mapas base, coordenadas del cursor, búsqueda de lugares), un archivo o coordenadas. El modelo de elevación y el radio de ajuste quedan en desplegables. Si la cuenca toca el borde, la página ofrece ampliar el área y vuelve a delimitar.
 2. **Modelo de elevación.** Copernicus GLO-30 leído en línea, solo de la ventana necesaria, o un GeoTIFF propio. Se reproyecta a EPSG:9377 con celdas de 30 m. La ayuda explica la calidad: no hay modelo gratuito más fino que 30 m para Colombia (el ALOS PALSAR de 12,5 m es el SRTM remuestreado, según la NASA), con tres estudios colombianos de respaldo (Capachero et al., 2015; Buitrago y Martínez, 2016; Vélez y Suárez, 2025).
 3. **Flujo.** Relleno de depresiones (Barnes et al., 2014a), zonas planas (Barnes et al., 2014b), dirección D8 (O'Callaghan y Mark, 1984) y acumulación. Es el procedimiento del IDEAM (2013, p. 104).
 4. **Punto de cierre.** Clic, estación hidrológica del catálogo IDEAM o coordenadas. Se ajusta a la celda de mayor acumulación dentro del radio (300 m por defecto).

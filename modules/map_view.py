@@ -96,18 +96,9 @@ class CoordenadasDelMapa(MacroElement):
                                   "copiado": tr("Copiado")}, ensure_ascii=False)
 
 
-def mapa_base(cuenca_gdf=None, tema="claro"):
-    """Mapa base de Leaflet. Si `cuenca_gdf` cambia, el componente se reconstruye (ver app.py)."""
-    if cuenca_gdf is not None and not cuenca_gdf.empty:
-        minx, miny, maxx, maxy = cuenca_gdf.total_bounds
-        centro, zoom = [(miny + maxy) / 2, (minx + maxx) / 2], 11
-    else:
-        centro, zoom = [4.6, -74.1], 6
-
-    # Sin control de zoom de Leaflet: el zoom, las capas y el dibujo se manejan desde la capsula de herramientas
-    # de la pagina (estilo.herramientas_2d), que pulsa estos controles ocultos. La escala la pone el guion de la
-    # interfaz (recursos/ui.js, vigilar2d) junto a los creditos
-    m = folium.Map(location=centro, zoom_start=zoom, tiles=None, prefer_canvas=True, zoom_control=False)
+def capas_base(m):
+    """Mapas base del descargador (menu «Mapa base»): satélite con nombres (el que arranca visible), satélite, relieve,
+    calles y luces nocturnas. Los usan el mapa del descargador y el del estudio hidrológico."""
     # Mapas base sin clave (CARTO ahora exige API key y muestra una marca de agua)
     esri = "https://server.arcgisonline.com/ArcGIS/rest/services/{}/MapServer/tile/{{z}}/{{y}}/{{x}}"
     # "Satelite con nombres" arranca visible: la imagen con los rotulos de lugares y limites de Esri encima (las dos
@@ -130,6 +121,40 @@ def mapa_base(cuenca_gdf=None, tema="claro"):
               "GoogleMapsCompatible_Level8/{z}/{y}/{x}.png",
         attr=ATRIB_NASA, name="Satélite de noche", show=False, max_native_zoom=8, max_zoom=19,
     ).add_to(m)
+
+
+def estilo_del_mapa(m):
+    """Créditos en una línea, coordenadas del cursor y grupos del catálogo en un solo color neutro."""
+    # Creditos de las capas: una linea chica en el borde (el texto completo va al final del panel)
+    m.get_root().header.add_child(folium.Element(
+        "<style>.leaflet-control-attribution{font:10px/1.4 Figtree,system-ui,sans-serif !important;"
+        "white-space:nowrap;max-width:75%;overflow:hidden;text-overflow:ellipsis}"
+        # Grupos del catalogo nacional en un solo color neutro: el verde, amarillo y naranja de Leaflet son los
+        # mismos que despues significan cobertura alta, media y baja, y un grupo verde parecia "buena cobertura"
+        ".marker-cluster-small,.marker-cluster-medium,.marker-cluster-large{background:rgba(28,111,216,.28) !important}"
+        ".y2k-coords{font:11px/1.4 Figtree,system-ui,sans-serif;background:rgba(255,255,255,.82);color:#0B1324;"
+        "padding:1px 6px;border-radius:4px;margin:0 6px 4px;font-variant-numeric:tabular-nums;pointer-events:none}"
+        "@media (hover:none){.y2k-coords{display:none}}"   # en el celular no hay cursor: se usa el clic
+        ".y2k-coords-popup{font:12px/1.5 Figtree,system-ui,sans-serif;color:#0B1324;display:flex;gap:8px;align-items:center}"
+        ".y2k-coords-popup button{font:600 12px Figtree,system-ui,sans-serif;border:1px solid #1C6FD8;color:#1C6FD8;"
+        "background:#fff;border-radius:6px;padding:2px 8px;cursor:pointer}"
+        ".marker-cluster-small div,.marker-cluster-medium div,.marker-cluster-large div{background:rgba(28,111,216,.86) "
+        "!important;color:#fff !important;font:600 12px/30px Figtree,system-ui,sans-serif !important}</style>"))
+
+
+def mapa_base(cuenca_gdf=None, tema="claro"):
+    """Mapa base de Leaflet. Si `cuenca_gdf` cambia, el componente se reconstruye (ver app.py)."""
+    if cuenca_gdf is not None and not cuenca_gdf.empty:
+        minx, miny, maxx, maxy = cuenca_gdf.total_bounds
+        centro, zoom = [(miny + maxy) / 2, (minx + maxx) / 2], 11
+    else:
+        centro, zoom = [4.6, -74.1], 6
+
+    # Sin control de zoom de Leaflet: el zoom, las capas y el dibujo se manejan desde la capsula de herramientas
+    # de la pagina (estilo.herramientas_2d), que pulsa estos controles ocultos. La escala la pone el guion de la
+    # interfaz (recursos/ui.js, vigilar2d) junto a los creditos
+    m = folium.Map(location=centro, zoom_start=zoom, tiles=None, prefer_canvas=True, zoom_control=False)
+    capas_base(m)
 
     # La cuenca va dentro del grupo de dibujo: asi se pueden mover sus esquinas ("Ajustar las esquinas")
     editables = folium.FeatureGroup(name="Cuenca")
@@ -157,21 +182,7 @@ def mapa_base(cuenca_gdf=None, tema="claro"):
     ).add_to(m)
     folium.LayerControl(position="topright", collapsed=True).add_to(m)
     CoordenadasDelMapa().add_to(m)
-    # Creditos de las capas: una linea chica en el borde (el texto completo va al final del panel)
-    m.get_root().header.add_child(folium.Element(
-        "<style>.leaflet-control-attribution{font:10px/1.4 Figtree,system-ui,sans-serif !important;"
-        "white-space:nowrap;max-width:75%;overflow:hidden;text-overflow:ellipsis}"
-        # Grupos del catalogo nacional en un solo color neutro: el verde, amarillo y naranja de Leaflet son los
-        # mismos que despues significan cobertura alta, media y baja, y un grupo verde parecia "buena cobertura"
-        ".marker-cluster-small,.marker-cluster-medium,.marker-cluster-large{background:rgba(28,111,216,.28) !important}"
-        ".y2k-coords{font:11px/1.4 Figtree,system-ui,sans-serif;background:rgba(255,255,255,.82);color:#0B1324;"
-        "padding:1px 6px;border-radius:4px;margin:0 6px 4px;font-variant-numeric:tabular-nums;pointer-events:none}"
-        "@media (hover:none){.y2k-coords{display:none}}"   # en el celular no hay cursor: se usa el clic
-        ".y2k-coords-popup{font:12px/1.5 Figtree,system-ui,sans-serif;color:#0B1324;display:flex;gap:8px;align-items:center}"
-        ".y2k-coords-popup button{font:600 12px Figtree,system-ui,sans-serif;border:1px solid #1C6FD8;color:#1C6FD8;"
-        "background:#fff;border-radius:6px;padding:2px 8px;cursor:pointer}"
-        ".marker-cluster-small div,.marker-cluster-medium div,.marker-cluster-large div{background:rgba(28,111,216,.86) "
-        "!important;color:#fff !important;font:600 12px/30px Figtree,system-ui,sans-serif !important}</style>"))
+    estilo_del_mapa(m)
     if cuenca_gdf is not None and not cuenca_gdf.empty:
         minx, miny, maxx, maxy = cuenca_gdf.total_bounds
         m.fit_bounds([[miny, minx], [maxy, maxx]], padding=(30, 30))

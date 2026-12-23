@@ -18,7 +18,7 @@ from shapely.geometry import box
 from streamlit_folium import st_folium
 
 from estudio import almacen, core, fuentes, pasos, terreno, trabajos, ui
-from modules import estilo, geo_input, ideam_catalog
+from modules import (buscador_lugares, buscar_rio, estilo, geo_input, ideam_catalog, map_view)
 
 ETAPAS = ["Terreno", "Morfometría", "Datos", "Clima", "Suelos", "Lluvia de diseño", "Caudales", "Informe"]
 RADIO_DEFECTO_M = 300
@@ -74,10 +74,11 @@ CONTROLES = ("modo_area", "fuente_dem", "modo_punto", "radio", "umbral", "umbral
 
 
 def _preparar_estado():
-    for clave, valor in {"estudio": None, "bbox": None, "modo_area": "Dibujar", "fuente_dem": "Copernicus",
+    for clave, valor in {"estudio": None, "bbox": None, "modo_area": "Río o zona", "fuente_dem": "Copernicus",
                          "modo_punto": "Mapa", "punto": None, "radio": RADIO_DEFECTO_M,
                          "umbral": UMBRAL_DEFECTO_KM2, "umbral_sub": UMBRAL_SUB_DEFECTO_KM2, "resultado": None, "aviso": None, "vista": None,
-                         "dem_subido": None, "auto_delinear": False, "version_mapa": 0}.items():
+                         "dem_subido": None, "auto_delinear": False, "version_mapa": 0, "rio_abierto": False,
+                         "area_origen": None, "lugares": [], "lugar_error": False}.items():
         ss.setdefault(clave, valor)
     if ss.estudio is None:
         ss.estudio = core.Estudio(nombre="Estudio sin nombre")
@@ -240,6 +241,47 @@ def _delinear(radio_m: float | None = None):
                                "ajuste_punto_m": round(punto.distancia_m, 1)}
 
 
+def _abrir_rio():
+    ss.rio_abierto = True
+
+
+def _cerrar_rio():
+    ss.rio_abierto = False
+
+
+def _usar_rio(area, desembocadura):
+    """Lo elegido en «Buscar un río»: el área de trabajo es lo que lo rodea (con 3 km de margen) y, si se calculó la
+    cuenca propia del río, su desembocadura es el punto de cierre y la cuenca se delimita sola."""
+    ss.rio_abierto = False
+    o, s, e, n = area.to_crs(terreno.CRS_GEOGRAFICO).total_bounds
+    margen = 0.03
+    ss.punto = None
+    _poner_bbox((o - margen, s - margen, e + margen, n + margen), "río o zona elegidos en el buscador")
+    ss.area_origen = "río o zona del buscador"
+    if desembocadura is not None:
+        ss.punto = {"lon": float(desembocadura[0]), "lat": float(desembocadura[1]),
+                    "origen": "desembocadura del río elegido"}
+        ss.modo_punto = "Mapa"
+        ss.auto_delinear = True
+
+
+def _buscar_lugar():
+    """Enter en «Buscar un lugar»: lleva el mapa al primer resultado."""
+    ss.lugares, ss.lugar_error = [], False
+    try:
+        ss.lugares = buscador_lugares.buscar(st.session_state.get("est_lugar_texto", ""))
+    except buscador_lugares.ErrorBusqueda:
+        ss.lugar_error = True
+    _ir_a_lugar(0)
+
+
+def _ir_a_lugar(i):
+    if i is not None and i < len(ss.lugares):
+        lugar = ss.lugares[i]
+        ss.vista = {"center": [lugar["lat"], lugar["lon"]], "zoom": lugar["zoom"]}
+        ss.version_mapa += 1
+
+
 def _elegir_sub(id_: str):
     st.session_state["est_sub_sel"] = id_
 
@@ -314,10 +356,25 @@ def pantalla():
     with col_izq, st.container(key="est_entrada"):
         # 1. Área de trabajo
         ui.seccion("terreno.area", 1)
-        st.segmented_control("Cómo marcar el área", ["Dibujar", "Archivo", "Coordenadas"], default=ss.modo_area,
-                             key="est_modo_area_control", required=True, label_visibility="collapsed", width="stretch")
-        if ss.modo_area == "Dibujar":
-            estilo.md('<p class="y2k-hint">Usa la herramienta de rectángulo del mapa y encierra toda la cuenca con margen.</p>')
+        st.segmented_control("Cómo marcar el área", ["Río o zona", "Dibujar", "Archivo", "Coordenadas"],
+                             default=ss.modo_area, key="est_modo_area_control", required=True,
+                             label_visibility="collapsed", width="stretch")
+        if ss.modo_area == "Río o zona":
+            st.button("Buscar un río, laguna o zona", key="est_buscar_rio", type="primary", width="stretch",
+                      icon=":material/search:", on_click=_abrir_rio)
+            estilo.md('<p class="y2k-hint">Busca por nombre o por departamento y municipio. Con «Calcular la cuenca de este '
+                      'río», el punto de cierre es su desembocadura y la cuenca se delimita sola.</p>')
+        elif ss.modo_area == "Dibujar":
+            st.text_input("Buscar un lugar", key="est_lugar_texto", label_visibility="collapsed",
+                          on_change=_buscar_lugar, placeholder="Un municipio, un río… y Enter", icon=":material/search:")
+            if ss.lugar_error:
+                st.caption("No se pudo buscar ahora. Prueba de nuevo en un momento.")
+            elif len(ss.lugares) > 1:
+                st.selectbox("Resultados", range(len(ss.lugares)), key="est_lugar_sel", label_visibility="collapsed",
+                             format_func=lambda i: ss.lugares[i]["nombre"],
+                             on_change=lambda: _ir_a_lugar(st.session_state.est_lugar_sel))
+            estilo.md('<p class="y2k-hint">Llega a la zona y dibuja con el rectángulo o el polígono del mapa: encierra toda '
+                      'la cuenca, con margen. Con el polígono se toma el rectángulo que lo contiene.</p>')
         elif ss.modo_area == "Archivo":
             archivos = st.file_uploader("Contorno aproximado de la cuenca (shapefile en ZIP, GeoJSON, KML/KMZ o GeoPackage)",
                                         type=geo_input.EXTENSIONES_ACEPTADAS, accept_multiple_files=True, key="est_area_archivo")
@@ -343,17 +400,22 @@ def pantalla():
                     ss.version_mapa += 1
                 except terreno.ErrorTerreno as e:
                     ss.aviso = (str(e), "")
+        if ss.bbox:
+            o, s, e, n = ss.bbox
+            estilo.md(f'<p class="y2k-hint"><b>Área marcada:</b> {_es(abs(e - o), 2)}° × {_es(abs(n - s), 2)}°. '
+                      'Se ve en el mapa con línea punteada.</p>')
 
         # 2. Modelo de elevación
         ui.seccion("terreno.dem", 2, estado=t_principal.estado if t_principal else None)
-        st.segmented_control("Fuente del modelo", ["Copernicus", "Archivo propio"], default=ss.fuente_dem,
-                             key="est_fuente_dem_control", required=True,
-                             label_visibility="collapsed", width="stretch")
-        if ss.fuente_dem == "Archivo propio":
-            tif = st.file_uploader("Modelo de elevación (GeoTIFF)", type=["tif", "tiff"], key="est_dem_archivo")
-            if tif is not None:
-                datos = tif.getvalue()
-                ss.dem_subido = {"nombre": tif.name, "datos": datos, "hash": hashlib.sha1(datos).hexdigest()[:10]}
+        with st.expander("Cambiar el modelo de elevación"):
+            st.segmented_control("Fuente del modelo", ["Copernicus", "Archivo propio"], default=ss.fuente_dem,
+                                 key="est_fuente_dem_control", required=True,
+                                 label_visibility="collapsed", width="stretch")
+            if ss.fuente_dem == "Archivo propio":
+                tif = st.file_uploader("Modelo de elevación (GeoTIFF)", type=["tif", "tiff"], key="est_dem_archivo")
+                if tif is not None:
+                    datos = tif.getvalue()
+                    ss.dem_subido = {"nombre": tif.name, "datos": datos, "hash": hashlib.sha1(datos).hexdigest()[:10]}
         if t_principal is not None and t_principal.estado == "listo":
             dem, flujo = t_principal.resultado
             ui.linea_fuentes([dem.fuente], f"{dem.descripcion} ·")
@@ -390,10 +452,13 @@ def pantalla():
                 ss.punto = {"lon": lon, "lat": lat, "origen": "coordenadas escritas"}
         else:
             estilo.md('<p class="y2k-hint">Haz clic sobre el río, en el sitio donde termina la cuenca.</p>')
-        st.number_input("Radio de ajuste al cauce (m)", min_value=30, max_value=2000, step=30, value=int(ss.radio),
-                        key="est_radio_control",
-                        help="La página mueve el punto a la celda del cauce con más acumulación dentro de este radio. "
-                             "Si el punto salta a otro río, redúcelo.")
+        if ss.punto:
+            estilo.md(f'<p class="y2k-hint"><b>Punto elegido:</b> {ss.punto["origen"]}.</p>')
+        with st.expander("Ajustar el punto al cauce"):
+            st.number_input("Radio de ajuste al cauce (m)", min_value=30, max_value=2000, step=30, value=int(ss.radio),
+                            key="est_radio_control",
+                            help="La página mueve el punto a la celda del cauce con más acumulación dentro de este radio. "
+                                 "Si el punto salta a otro río, redúcelo.")
 
         if ss.aviso:
             estilo.aviso(ss.aviso[0], ss.aviso[1], tono="alerta")
@@ -403,17 +468,17 @@ def pantalla():
     with col_der, st.container(key="est_mapa"):
         centro = ss.vista["center"] if ss.vista else [4.6, -74.1]
         zoom = ss.vista["zoom"] if ss.vista else 6
-        m = folium.Map(location=centro, zoom_start=zoom, tiles=None, control_scale=True)
-        folium.TileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}",
-                         attr=estilo.ATRIB_ESRI_RELIEVE, name="Relieve").add_to(m)
-        # créditos del mapa en una línea discreta (en el celular, a todo lo ancho, no tapan la escala)
-        m.get_root().header.add_child(folium.Element(
-            "<style>.leaflet-control-attribution{font:11px/1.5 Figtree,system-ui,sans-serif !important;"
-            "background:rgba(255,255,255,.8) !important;border-radius:999px 0 0 0;padding:1px 8px !important;"
-            "max-width:calc(100vw - 90px);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}</style>"))
-        Draw(draw_options={"polyline": False, "polygon": False, "circle": False, "marker": False, "circlemarker": False,
+        # el mismo mapa del descargador: sus mapas base (satélite con nombres, relieve, calles, de noche), las coordenadas
+        # del cursor y el control de capas; el dibujo es el rectángulo y el polígono
+        m = folium.Map(location=centro, zoom_start=zoom, tiles=None, prefer_canvas=True, control_scale=True)
+        map_view.capas_base(m)
+        Draw(draw_options={"polyline": False, "circle": False, "marker": False, "circlemarker": False,
+                           "polygon": {"shapeOptions": {"color": "#1258D6", "weight": 2, "fillOpacity": 0.04}},
                            "rectangle": {"shapeOptions": {"color": "#1258D6", "weight": 2, "fillOpacity": 0.04}}},
-             edit_options={"edit": False}).add_to(m)
+             edit_options={"edit": False}, show_geometry_on_click=False).add_to(m)
+        folium.LayerControl(position="topright", collapsed=True).add_to(m)
+        map_view.CoordenadasDelMapa().add_to(m)
+        map_view.estilo_del_mapa(m)
 
         capa = folium.FeatureGroup(name="estudio")
         if ss.bbox:
@@ -481,6 +546,9 @@ def pantalla():
                     ss._ultimo_clic = (clic["lng"], clic["lat"])
                     ss.punto = nuevo
                     st.rerun()
+
+    if ss.rio_abierto:
+        buscar_rio.dialogo(_usar_rio, _cerrar_rio)
 
     # --------------------------------------------- Resultados ---------------------------------------------
     if ss.resultado:

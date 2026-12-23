@@ -209,6 +209,7 @@ def _cuenca_completa(geom, avance=None, **kw):
     avance.terminar()
     return {"poligono": box(-74.0, 4.6, -73.95, 4.94).wkt, "area_km2": 359.4, "elev_min": 2548.0, "elev_max": 3668.0,
             "desembocadura": (-74.0, 4.94), "cobertura": 0.99, "avisos": [],
+            "revisiones": [{"regla": "Área", "estado": "pasa", "mensaje": "Coincide con la referencia."}], "nivel": "alta",
             "zonas": [{"area": "Magdalena Cauca", "zona": "Alto Magdalena", "subzona": "Río Bogotá", "cod_szh": 2120,
                        "fraccion_cuenca": 0.98}]}
 

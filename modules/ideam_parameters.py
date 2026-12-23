@@ -1,4 +1,7 @@
+import json
 import math
+import os
+import tempfile
 import re
 import time
 import unicodedata
@@ -78,8 +81,39 @@ def obtener_limites_por_frecuencia():
     return limites
 
 
-@st.cache_data(ttl=24 * 3600, show_spinner=False)
+_COPIA_CATALOGO = os.path.join(tempfile.gettempdir(), "descargador_ideam_catalogo.json")
+_ULTIMO_BUENO = {}
+
+
 def _parametros_del_portal():
+    """Lo del portal, con la ultima lista buena como respaldo: si el IDEAM no responde (caida pasajera, limite por
+    IP) se sigue ofreciendo la lista que ya se habia traido, en memoria o en el disco, en vez de dejar sin variables."""
+    try:
+        resultado = _parametros_del_portal_en_vivo()
+    except Exception as e:
+        respaldo = _ULTIMO_BUENO.get("v")
+        if respaldo is None:
+            try:
+                with open(_COPIA_CATALOGO, encoding="utf-8") as f:
+                    v, p = json.load(f)
+                respaldo = (v, {int(k) if k.lstrip("-").isdigit() else k: x for k, x in p.items()})
+            except Exception:
+                respaldo = None
+        if respaldo is None:
+            raise
+        print(f"[catalogo] IDEAM sin respuesta ({e}); se usa la ultima lista guardada", flush=True)
+        return respaldo
+    _ULTIMO_BUENO["v"] = resultado
+    try:
+        with open(_COPIA_CATALOGO, "w", encoding="utf-8") as f:
+            json.dump([resultado[0], {str(k): x for k, x in resultado[1].items()}], f)
+    except Exception:
+        pass
+    return resultado
+
+
+@st.cache_data(ttl=24 * 3600, show_spinner=False)
+def _parametros_del_portal_en_vivo():
     """Variables del portal (en su orden, por nombre) y todos los parametros de cada una, visibles o no:
     ([variable, ...], {IdVariable: [parametro, ...]})."""
     token = ideam_downloader.obtener_token()
@@ -117,7 +151,7 @@ def _series_especiales_o_nada():
 
 def limpiar_catalogo():
     """Olvida la lista guardada (boton "Reintentar" de la pantalla de Parametros)."""
-    for funcion in (_parametros_del_portal, _series_especiales, obtener_limites_por_frecuencia):
+    for funcion in (_parametros_del_portal_en_vivo, _series_especiales, obtener_limites_por_frecuencia):
         funcion.clear()
     _FALLO_ESPECIALES["t"] = 0.0
 
@@ -134,7 +168,11 @@ def obtener_catalogo_parametros():
     Las partes que vienen del IDEAM se guardan 24 h; esto solo las arma.
     """
     variables, parametros = _parametros_del_portal()
-    limites = obtener_limites_por_frecuencia()
+    try:
+        limites = obtener_limites_por_frecuencia()
+    except Exception as e:  # las variables siguen; los limites toman el valor por defecto hasta que el IDEAM responda
+        print(f"[catalogo] Sin los limites por frecuencia: {e}", flush=True)
+        limites = {}
     orden = {v["IdVariable"]: i for i, v in enumerate(variables)}
     nombres_var = {v["IdVariable"]: v["Nombre"].strip() for v in variables}
 

@@ -77,3 +77,22 @@ pysheds, que cuenta celdas del borde que la cuenca delimitada no incluye.
 
 **Tesela vecina.** «Ampliar el área» agranda el rectángulo hacia el lado cortado y, como Copernicus se lee por
 ventana y las teselas se unen en un mosaico (`teselas_copernicus`), la tesela vecina de 1° se baja y se une sola.
+
+## Cuenca de un río elegido en el buscador (`cuenca_rio.py`)
+
+En el buscador de ríos del descargador (modo desarrollador), un río trae el botón «Calcular la cuenca de este río».
+Muestra dos cosas distintas: la **cuenca propia** del río, calculada con el relieve hasta su desembocadura, y **a qué
+unidad oficial pertenece** (área, zona y subzona hidrográfica de la Zonificación Hidrográfica 2025 del IDEAM, que se
+consulta en su servicio de mapas `Cartografia_Tematica/ZonificacionHidrografica`). Con «Usar la cuenca como área» el
+polígono pasa a ser el área de estudio del descargador.
+
+- **Desembocadura.** No se adivina cuál extremo de la línea del IGAC es el de aguas abajo: se siguen las celdas del río
+  con la dirección D8 y gana la celda donde llegan más celdas del río. Si el agua pasa a una celda con 3 veces más
+  acumulación, esa celda es del río receptor y el recorrido termina antes. Los huecos de la línea (hasta ~3 km) se saltan.
+- **Planicies.** Con el relleno de pysheds quedan pozos aislados en la sabana de Bogotá y la cuenca del Teusacá se cortaba
+  en 337 km². Para esto se usa `acondicionar(..., robusto=True)`: relleno con pendiente mínima (Priority-Flood + epsilon,
+  Barnes et al., 2014a), que no deja pozos.
+- **Ventana.** Se lee el río con un margen y se amplía hacia el lado donde la cuenca toca el borde (hasta 1,5 grados
+  cuadrados, ~18.000 km²). Un río más grande pide un punto de cierre más arriba en el estudio.
+- **Validación.** Teusacá: 359,4 km² frente a 358,24 km² del POMCA (+0,3 %), subzona Río Bogotá (2120). Siecha 50 km²,
+  Neusa 428 km², ambos en la subzona Río Bogotá. Pruebas sin red: `tests/test_cuenca_rio.py`.

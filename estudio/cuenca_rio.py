@@ -40,6 +40,8 @@ URL_ZONIFICACION = ("https://dhime.ideam.gov.co/server/rest/services/Cartografia
 URL_HIDROGRAFIA = "https://dhime.ideam.gov.co/server/rest/services/Cartografia_Basica/Hidrografia/MapServer"
 CAPA_ZONIFICACION = 0            # «Zonificación Hidrográfica 2025»; la capa 1 es la de 2013
 PLAZO_S = (5, 30)
+PLAZO_TOTAL_IGAC_S = 180          # tope de la consulta de cauces del IGAC: pasado esto se sigue sin afluentes
+LOTE_IGAC = 200                   # cauces por consulta de geometrías
 
 TOLERANCIA_CELDAS = 5            # el IGAC (1:100.000) y el modelo no coinciden al metro: se acepta 5 celdas (150 m)
 COBERTURA_MINIMA = 0.8           # menos de esto del río dentro de su cuenca: se avisa
@@ -51,7 +53,8 @@ MARGEN_MIN_GRADOS = 0.06         # margen mínimo alrededor del río para que qu
 MARGEN_RELATIVO = 0.25           # y un cuarto de lo que mide el río
 AMPLIACION_GRADOS = 0.1
 MAX_AMPLIACIONES = 6
-MAX_GRADOS_CUADRADOS = 1.5       # ~18.000 km² de ventana (~20 millones de celdas de 30 m): más no cabe en el servidor
+TOPE_ACUMULACION_RIO = 1.5       # el recorrido del agua se corta si la acumulación pasa de esto × la máxima de la línea del río
+MAX_GRADOS_CUADRADOS = 3.0       # ~37.000 km² de ventana (~40 millones de celdas de 30 m, ~4 GB): un río de 300 km cabe
 
 
 @dataclass
@@ -245,7 +248,7 @@ def mascara_del_rio(flujo: terreno.Flujo, geom_wgs84, tolerancia_celdas: int = T
 
 
 def _siguiente_del_rio(c: int, destino: np.ndarray, plano: np.ndarray, acc: np.ndarray, salto: float,
-                       hueco_max: int = HUECO_MAX_CELDAS) -> int:
+                       hueco_max: int = HUECO_MAX_CELDAS, tope: float = float("inf")) -> int:
     """Celda del río a la que drena la celda `c`, o -1 si ahí termina el río (su desembocadura).
 
     Si el agua pasa a una celda con `salto` veces más acumulación, ya es del río receptor: -1. Si sale de las celdas del
@@ -255,7 +258,7 @@ def _siguiente_del_rio(c: int, destino: np.ndarray, plano: np.ndarray, acc: np.n
     actual = c
     for paso in range(hueco_max + 1):
         d = destino[actual]
-        if d < 0 or acc[d] >= salto * acc[actual]:
+        if d < 0 or acc[d] >= salto * acc[actual] or acc[d] > tope:
             return -1
         if plano[d]:
             return int(d)
@@ -274,7 +277,11 @@ def ubicar_desembocadura(flujo: terreno.Flujo, geom_wgs84, salto: float = SALTO_
     Cuidado con el río receptor: cerca de la confluencia el margen de tolerancia toca el cauce del río grande, y ese
     cauce tiene muchísima más acumulación. Si el agua pasa de una celda a otra cuya acumulación es `salto` veces
     mayor, esa celda ya es del receptor: el recorrido termina antes, en el último tramo propio del río. Un
-    afluente de igual tamaño (que solo duplica la acumulación) no corta el recorrido."""
+    afluente de igual tamaño (que solo duplica la acumulación) no corta el recorrido.
+
+    Hay un segundo corte, para cuando la ventana recorta al receptor y este solo parece 2 o 3 veces mayor: el río no puede
+    llevar en su desembocadura mucho más agua que la que ya lleva su propia línea. Si la acumulación pasa de
+    `TOPE_ACUMULACION_RIO` veces la máxima de las celdas de la línea (sin margen de tolerancia), esa celda es del receptor."""
     mascara = mascara_del_rio(flujo, geom_wgs84)
     if mascara.sum() < 4:
         raise ErrorTerreno("El río no cae dentro del modelo de elevación.")
@@ -282,12 +289,14 @@ def ubicar_desembocadura(flujo: terreno.Flujo, geom_wgs84, salto: float = SALTO_
     destino = terreno._destinos(flujo, np.ones(flujo.forma, dtype=bool))
     plano = mascara.ravel()
     celdas = np.flatnonzero(plano)
+    linea = mascara_del_rio(flujo, geom_wgs84, 0).ravel()
+    tope = TOPE_ACUMULACION_RIO * float(acc[linea].max()) if TOPE_ACUMULACION_RIO and linea.any() else float("inf")
     orden = celdas[np.argsort(acc[celdas], kind="stable")]       # de aguas arriba a aguas abajo (la acumulación crece)
     masa = np.zeros(plano.size)
     masa[celdas] = 1.0
     salidas = []
     for c in orden:
-        d = _siguiente_del_rio(c, destino, plano, acc, salto, hueco_max)
+        d = _siguiente_del_rio(c, destino, plano, acc, salto, hueco_max, tope)
         if d < 0:
             salidas.append(c)
         else:
@@ -605,46 +614,53 @@ def _opciones(poligono_base, area_base, poligono, area, afluentes, plano=None) -
     return opciones
 
 
-def lineas_igac(geom_wgs84, margen_grados: float = 0.003, post=requests.post, reintentos: int = 4, avisar=None):
+def lineas_igac(geom_wgs84, margen_grados: float = 0.003, post=requests.post, reintentos: int = 4, avisar=None,
+                plazo_total_s: float = PLAZO_TOTAL_IGAC_S):
     """Cauces del IGAC (hidrografía 1:100.000) que pasan junto al río (a ~300 m), como [(nombre, línea WGS84)]: los
-    afluentes que le desembocan y el propio río. Solo se pide ese corredor, no toda la cuenca (tarda mucho menos). None
-    si el servicio no responde (a veces reinicia la conexión: se reintenta con espera)."""
+    afluentes que le desembocan y el propio río. Solo se pide ese corredor, no toda la cuenca. None si el servicio no
+    responde (a veces reinicia la conexión: se reintenta con espera) o si pasa `plazo_total_s`.
+
+    Primero se piden solo los identificadores de los cauces que tocan el corredor y luego sus geometrías por
+    identificador, de a `LOTE_IGAC`. Paginar el filtro espacial no sirve con un corredor largo: el servicio devolvía ~12
+    cauces por consulta, sin llegar a un final, y un río de 295 km tardó más de 40 minutos."""
     import time
     from shapely.geometry import shape
+    inicio = time.time()
     corredor = _esri(geom_wgs84.simplify(0.0005).buffer(margen_grados).simplify(0.0005))
 
+    def pedir(capa, datos_):
+        for intento in range(reintentos):
+            if time.time() - inicio > plazo_total_s:
+                return None
+            try:
+                r = post(f"{URL_HIDROGRAFIA}/{capa}/query", data=datos_, timeout=PLAZO_S)
+                r.raise_for_status()
+                datos = r.json()
+                if "error" in datos:
+                    raise ValueError(datos["error"])
+                return datos
+            except (requests.RequestException, ValueError) as e:
+                if avisar:
+                    avisar("reintento", capa=capa, intento=intento + 1, de=reintentos, espera=2 * (intento + 1),
+                           error=type(e).__name__)
+                time.sleep(2 * (intento + 1))
+        return None
+
     def una_capa(capa):
+        ids = pedir(capa, {"where": "1=1", "geometry": corredor, "geometryType": "esriGeometryPolygon", "inSR": 4326,
+                           "spatialRel": "esriSpatialRelIntersects", "returnIdsOnly": "true", "f": "json"})
+        if ids is None:
+            return None
+        ids = sorted(ids.get("objectIds") or [])
         salida = []
-        desplazo = 0
-        while True:
-            datos = None
-            for intento in range(reintentos):
-                try:
-                    r = post(f"{URL_HIDROGRAFIA}/{capa}/query", data={
-                        "where": "1=1", "geometry": corredor, "geometryType": "esriGeometryPolygon",
-                        "inSR": 4326, "spatialRel": "esriSpatialRelIntersects", "outFields": "nombre_geografico",
-                        "returnGeometry": "true", "outSR": 4326, "f": "geojson", "resultOffset": desplazo,
-                        "resultRecordCount": 500, "maxAllowableOffset": 0.0003, "orderByFields": "objectid"},
-                        timeout=PLAZO_S)
-                    r.raise_for_status()
-                    datos = r.json()
-                    if "error" in datos:
-                        raise ValueError(datos["error"])
-                    break
-                except (requests.RequestException, ValueError) as e:
-                    datos = None
-                    if avisar:
-                        avisar("reintento", capa=capa, intento=intento + 1, de=reintentos, espera=2 * (intento + 1),
-                               error=type(e).__name__)
-                    time.sleep(2 * (intento + 1))
+        for k in range(0, len(ids), LOTE_IGAC):
+            datos = pedir(capa, {"objectIds": ",".join(map(str, ids[k:k + LOTE_IGAC])),
+                                 "outFields": "nombre_geografico", "returnGeometry": "true", "outSR": 4326,
+                                 "f": "geojson", "maxAllowableOffset": 0.0003})
             if datos is None:
                 return None
-            pagina = datos.get("features") or []
             salida += [((f.get("properties") or {}).get("nombre_geografico"), shape(f["geometry"]))
-                       for f in pagina if f.get("geometry")]
-            if len(pagina) < 500 and not datos.get("exceededTransferLimit"):
-                break
-            desplazo += len(pagina)
+                       for f in datos.get("features") or [] if f.get("geometry")]
         return salida
 
     from concurrent.futures import ThreadPoolExecutor

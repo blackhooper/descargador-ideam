@@ -49,6 +49,14 @@ class Desembocadura(unittest.TestCase):
         acc2 = np.array([5.0, 6.0, 7.0, 14.0])
         self.assertEqual(cuenca_rio._siguiente_del_rio(2, destino, plano, acc2, 3.0), 3)
 
+    def test_el_tope_de_acumulacion_corta_un_receptor_que_solo_parece_2_veces_mayor(self):
+        # el receptor (celda 3) solo multiplica por 2,5, menos que el salto de 3, pero pasa del tope de la línea del río
+        destino = np.array([1, 2, 3, -1])
+        plano = np.array([True, True, True, True])
+        acc = np.array([5.0, 6.0, 7.0, 17.5])
+        self.assertEqual(cuenca_rio._siguiente_del_rio(2, destino, plano, acc, 3.0), 3)
+        self.assertEqual(cuenca_rio._siguiente_del_rio(2, destino, plano, acc, 3.0, tope=1.5 * 7.0), -1)
+
     def test_un_hueco_de_la_linea_no_es_el_final_del_rio(self):
         # celdas 0 y 3 son del río y las intermedias no: el agua vuelve al río, así que el hueco se salta
         destino = np.array([1, 2, 3, -1])
@@ -124,6 +132,39 @@ class Calculo(unittest.TestCase):
         with mock.patch("time.sleep"):
             self.assertIsNone(cuenca_rio.lineas_igac(box(-74, 4, -73.9, 4.1), post=cae, reintentos=3))
         self.assertEqual(len(llamadas), 6)      # 3 intentos en cada una de las 2 capas
+
+
+    def test_lineas_igac_pide_los_identificadores_y_luego_las_geometrias_por_lotes(self):
+        from unittest import mock
+        from shapely.geometry import box
+        consultas = []
+
+        class Resp:
+            def __init__(self, datos):
+                self.datos = datos
+
+            def raise_for_status(self):
+                pass
+
+            def json(self):
+                return self.datos
+
+        def servicio(url, data=None, timeout=None):
+            consultas.append(data)
+            if data.get("returnIdsOnly"):
+                return Resp({"objectIds": list(range(1, 451)) if url.endswith("/0/query") else []})
+            ids = [int(i) for i in data["objectIds"].split(",")]
+            return Resp({"features": [{"properties": {"nombre_geografico": f"Q{i}"}, "geometry": {
+                "type": "LineString", "coordinates": [[-74, 4], [-73.99, 4.01]]}} for i in ids]})
+        lineas = cuenca_rio.lineas_igac(box(-74, 4, -73.9, 4.1), post=servicio)
+        self.assertEqual(len(lineas), 450)
+        por_lotes = [c for c in consultas if "objectIds" in c]
+        self.assertEqual(len(por_lotes), 3)                 # 450 cauces en lotes de 200
+        self.assertTrue(all("resultOffset" not in c for c in consultas))
+
+    def test_lineas_igac_se_rinde_al_pasar_el_plazo_total(self):
+        from shapely.geometry import box
+        self.assertIsNone(cuenca_rio.lineas_igac(box(-74, 4, -73.9, 4.1), post=lambda *a, **k: 1 / 0, plazo_total_s=-1))
 
 
 class AvanceVisible(unittest.TestCase):

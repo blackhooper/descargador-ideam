@@ -89,11 +89,14 @@ polígono pasa a ser el área de estudio del descargador.
 - **Desembocadura.** No se adivina cuál extremo de la línea del IGAC es el de aguas abajo: se siguen las celdas del río
   con la dirección D8 y gana la celda donde llegan más celdas del río. Si el agua pasa a una celda con 3 veces más
   acumulación, esa celda es del río receptor y el recorrido termina antes. Los huecos de la línea (hasta ~3 km) se saltan.
+  Si la ventana recorta al receptor y solo parece 2 o 3 veces mayor, rige un segundo corte: la acumulación no puede pasar de
+  1,5 veces la máxima de la línea del río (`TOPE_ACUMULACION_RIO`). Sin él, el Cravo Sur cerraba dentro del Meta (11.784 km²
+  en vez de 4.716; prueba a ciegas, 41,1 % → 89,9 %). Los cauces del IGAC se piden por identificador y con plazo total de 3 minutos.
 - **Planicies.** Con el relleno de pysheds quedan pozos aislados en la sabana de Bogotá y la cuenca del Teusacá se cortaba
   en 337 km². Para esto se usa `acondicionar(..., robusto=True)`: relleno con pendiente mínima (Priority-Flood + epsilon,
   Barnes et al., 2014a), que no deja pozos.
-- **Ventana.** Se lee el río con un margen y se amplía hacia el lado donde la cuenca toca el borde (hasta 1,5 grados
-  cuadrados, ~18.000 km²). Un río más grande pide un punto de cierre más arriba en el estudio.
+- **Ventana.** Se lee el río con un margen y se amplía hacia el lado donde la cuenca toca el borde (hasta 3 grados
+  cuadrados, ~37.000 km², unos 4 GB: el Cravo Sur, de 295 km, necesita 2,8). Un río más grande pide un punto de cierre más arriba en el estudio.
 - **Validación.** Teusacá: 359,4 km² frente a 358,24 km² del POMCA (+0,3 %), subzona Río Bogotá (2120). Siecha 50 km²,
   Neusa 428 km², ambos en la subzona Río Bogotá. Pruebas sin red: `tests/test_cuenca_rio.py`.
 

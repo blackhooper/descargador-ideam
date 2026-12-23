@@ -18,12 +18,12 @@ from shapely.geometry import shape
 from shapely.ops import unary_union
 from shapely.prepared import prep
 
-from modules.buscador_rios import CAPAS, ErrorBusqueda, normalizar
+from modules.buscador_rios import CAPAS, INTENTOS, ErrorBusqueda, causa_de, normalizar
 from modules.buscador_rios import URL as URL_HIDROGRAFIA
 from modules.idioma import tr
 
 URL_MUNICIPIOS = "https://dhime.ideam.gov.co/server/rest/services/Cartografia_Basica/Municipios/MapServer/0/query"
-PLAZO_S = (5, 25)
+PLAZO_S = (5, 20)
 POR_PAGINA = 1000
 MAX_TRAMOS = 6000                # por capa; los rios de cauce sencillo son la capa grande (un departamento tiene decenas de miles)
 SIMPLIFICAR_LIMITE = 0.002       # ~200 m
@@ -32,8 +32,9 @@ TODOS = "*"                      # «todo el departamento»
 
 
 def _pedir(url, params):
-    """JSON del servicio; reintenta una vez ante un fallo de red. Lanza requests.RequestException o ValueError."""
-    for intento in range(2):
+    """JSON del servicio; reintenta ante un fallo de red (el servidor del IDEAM falla a ratos). Lanza
+    requests.RequestException o ValueError."""
+    for intento in range(INTENTOS):
         try:
             r = requests.get(url, params={"f": "json", **params}, timeout=PLAZO_S)
             r.raise_for_status()
@@ -42,9 +43,9 @@ def _pedir(url, params):
                 raise ValueError(datos["error"])
             return datos
         except (requests.RequestException, ValueError):
-            if intento:
+            if intento == INTENTOS - 1:
                 raise
-            time.sleep(1)
+            time.sleep(.5 * (intento + 1))
 
 
 def _sql(texto):
@@ -73,7 +74,7 @@ def departamentos():
     try:
         nombres = {d for _, _, d in _lista_municipios()}
     except (requests.RequestException, ValueError) as e:
-        raise ErrorBusqueda(tr("No se pudo consultar la lista de departamentos del IDEAM. Inténtalo de nuevo.")) from e
+        raise ErrorBusqueda(tr("No se pudo consultar la lista de departamentos del IDEAM ({causa}). Inténtalo de nuevo.", causa=causa_de(e))) from e
     return sorted(nombres, key=normalizar)
 
 
@@ -82,7 +83,7 @@ def municipios(departamento):
     try:
         filas = _lista_municipios()
     except (requests.RequestException, ValueError) as e:
-        raise ErrorBusqueda(tr("No se pudo consultar la lista de municipios del IDEAM. Inténtalo de nuevo.")) from e
+        raise ErrorBusqueda(tr("No se pudo consultar la lista de municipios del IDEAM ({causa}). Inténtalo de nuevo.", causa=causa_de(e))) from e
     return sorted(((c, m) for c, m, d in filas if d == departamento), key=lambda x: normalizar(x[1]))
 
 
@@ -102,7 +103,7 @@ def limite(departamento, municipio=TODOS):
         datos = _pedir(URL_MUNICIPIOS, {"where": where, "outFields": "num_dane", "returnGeometry": "true",
                                         "outSR": 4326, "maxAllowableOffset": simple, "f": "geojson"})
     except (requests.RequestException, ValueError) as e:
-        raise ErrorBusqueda(tr("No se pudo consultar el límite en el IDEAM. Inténtalo de nuevo.")) from e
+        raise ErrorBusqueda(tr("No se pudo consultar el límite en el IDEAM ({causa}). Inténtalo de nuevo.", causa=causa_de(e))) from e
     geoms = [_limpia(shape(f["geometry"])) for f in datos.get("features") or [] if f.get("geometry")]
     if not geoms:
         raise ErrorBusqueda(tr("El IDEAM no devolvió el límite de esa zona."))
@@ -158,17 +159,22 @@ def cuerpos_de_agua(area):
     ninguna responde."""
     caja = area.bounds
 
+    causas = []
+
     def una(capa):
         try:
             return _consultar_capa(capa, caja)
-        except (requests.RequestException, ValueError):
+        except (requests.RequestException, ValueError) as e:
+            causas.append(causa_de(e))
             return None
 
     capas = list(CAPAS)
     with ThreadPoolExecutor(max_workers=len(capas)) as pool:
         respuestas = list(pool.map(una, capas))
     if all(r is None for r in respuestas):
-        raise ErrorBusqueda(tr("No se pudo consultar la hidrografía del IDEAM. Revisa la conexión e inténtalo de nuevo."))
+        print(f"[cuerpos_agua] sin respuesta del IDEAM: {causas}", flush=True)   # al registro del servidor
+        raise ErrorBusqueda(tr("No se pudo consultar la hidrografía del IDEAM ({causa}). Vuelve a intentarlo: el servidor "
+                               "del IDEAM falla a ratos.", causa=", ".join(sorted(set(causas)))))
     entidades, truncado = [], False
     for capa, respuesta in zip(capas, respuestas):
         if respuesta is None:

@@ -328,12 +328,12 @@ EN = {
         "Whole department",
     "El IDEAM no devolvió el límite de esa zona.":
         "IDEAM did not return the boundary of that area.",
-    "No se pudo consultar el límite en el IDEAM. Inténtalo de nuevo.":
-        "Could not fetch the boundary from IDEAM. Try again.",
-    "No se pudo consultar la lista de municipios del IDEAM. Inténtalo de nuevo.":
-        "Could not fetch the list of municipalities from IDEAM. Try again.",
-    "No se pudo consultar la lista de departamentos del IDEAM. Inténtalo de nuevo.":
-        "Could not fetch the list of departments from IDEAM. Try again.",
+    "No se pudo consultar el límite en el IDEAM ({causa}). Inténtalo de nuevo.":
+        "Could not fetch the boundary from IDEAM ({causa}). Try again.",
+    "No se pudo consultar la lista de municipios del IDEAM ({causa}). Inténtalo de nuevo.":
+        "Could not fetch the list of municipalities from IDEAM ({causa}). Try again.",
+    "No se pudo consultar la lista de departamentos del IDEAM ({causa}). Inténtalo de nuevo.":
+        "Could not fetch the list of departments from IDEAM ({causa}). Try again.",
     "Elige un departamento o un municipio y mira todos los cuerpos de agua de adentro, tengan nombre o no. Sirve para ubicar el nacimiento de un río.":
         "Pick a department or municipality and see every water body inside it, named or not. Useful to locate where a river starts.",
     "Por departamento o municipio":
@@ -350,8 +350,6 @@ EN = {
         "Start typing the name and pick an option. E.g. Teusacá, Bogotá, Tota",
     "Buscar «{nombre}»": "Search “{nombre}”",
     "Escribe al menos {n} letras del nombre.": "Type at least {n} letters of the name.",
-    "No se pudo consultar la hidrografía del IDEAM. Revisa la conexión e inténtalo de nuevo.":
-        "The IDEAM hydrography service could not be reached. Check your connection and try again.",
     "No se pudo consultar la hidrografía del IDEAM ({causa}). Vuelve a intentarlo: el servidor del IDEAM falla a ratos.":
         "The IDEAM hydrography service could not be reached ({causa}). Try again: the IDEAM server fails at times.",
     "No hay ningún río, laguna, ciénaga ni embalse con ese nombre. Prueba con menos letras o sin «río» ni «quebrada».":

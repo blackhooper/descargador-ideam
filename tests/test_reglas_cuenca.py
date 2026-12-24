@@ -264,3 +264,19 @@ class CauceQuemado(unittest.TestCase):
         self.assertIn("Río Bogotá", ops[1]["detalle"])
         self.assertEqual(ops[1]["area_km2"], 20.0)
         self.assertEqual([o["clave"] for o in cuenca_rio._opciones(base, 10.0, base, 10.0, None, None)], ["A"])
+
+
+class RioPartido(unittest.TestCase):
+    def test_otro_tramo_con_el_mismo_nombre_cerca_avisa(self):
+        from shapely.geometry import LineString
+        from estudio import reglas_cuenca as rc
+        rio = LineString([(-75.0, 6.0), (-75.0, 6.2)])
+        cerca = LineString([(-75.0, 6.25), (-75.0, 6.45)])        # a ~5 km, ~22 km de largo
+        lejos = LineString([(-75.0, 7.5), (-75.0, 7.9)])          # a más de 15 km
+        corto = LineString([(-75.0, 6.21), (-75.0, 6.22)])        # ~1 km: no cuenta
+        r = rc.revisar_rio_partido(rio, [cerca, lejos, corto])
+        self.assertEqual(r.estado, rc.AVISA)
+        self.assertEqual(r.regla, "Río partido")
+        self.assertIn("1 tramo más", r.mensaje)
+        self.assertIsNone(rc.revisar_rio_partido(rio, [lejos, corto]))
+        self.assertIsNone(rc.revisar_rio_partido(rio, None))

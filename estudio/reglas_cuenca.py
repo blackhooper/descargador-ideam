@@ -412,6 +412,37 @@ def revision_afluentes(afluentes: list[Afluente] | None) -> Revision:
 
 
 # ---------------------------------------------------------------------------------------------------------------
+# Río partido en el dibujo del IGAC (regla 10)
+# ---------------------------------------------------------------------------------------------------------------
+PARTIDO_HUECO_M = 15000.0      # otro tramo con el mismo nombre a menos de esto del río dibujado
+PARTIDO_LARGO_M = 5000.0       # y de al menos este largo
+
+
+def revisar_rio_partido(geom_wgs84, otros_tramos):
+    """Regla 10: el IGAC a veces dibuja un río en varios tramos separados (embalses, ciénagas, huecos del dibujo) y la
+    búsqueda los entrega como ríos distintos. Si hay otros tramos con el mismo nombre cerca, la cuenca calculada es la del
+    tramo elegido y puede dejar fuera la parte alta o baja. `otros_tramos`: geometrías WGS84 con el mismo nombre.
+    Devuelve una Revision (AVISA) o None."""
+    if not otros_tramos:
+        return None
+    import geopandas as gpd
+    rio = gpd.GeoSeries([geom_wgs84], crs=terreno.CRS_GEOGRAFICO).to_crs(terreno.CRS_TRABAJO).iloc[0]
+    cercanos = []
+    for g in otros_tramos:
+        t = gpd.GeoSeries([g], crs=terreno.CRS_GEOGRAFICO).to_crs(terreno.CRS_TRABAJO).iloc[0]
+        if t.length >= PARTIDO_LARGO_M and rio.distance(t) <= PARTIDO_HUECO_M:
+            cercanos.append((t.length, rio.distance(t)))
+    if not cercanos:
+        return None
+    largo = sum(x[0] for x in cercanos) / 1000
+    hueco = min(x[1] for x in cercanos) / 1000
+    return Revision("Río partido", AVISA,
+                    f"El IGAC dibuja {len(cercanos)} tramo{'s' if len(cercanos) > 1 else ''} más con el mismo nombre ({largo:.0f} km "
+                    f"en total) a {f"{hueco:.1f}".replace(".", ",")} km del elegido: el río puede estar partido (un embalse, una ciénaga o un hueco del "
+                    "dibujo) y esta cuenca ser solo la de un tramo, sin su parte alta o baja. Revisa el mapa.")
+
+
+# ---------------------------------------------------------------------------------------------------------------
 # Tramo plano que el relieve no sigue (regla 9)
 # ---------------------------------------------------------------------------------------------------------------
 PLANO_COTA_M = 10.0               # la llanura estimada llega hasta 10 m sobre la cota más baja del tramo dibujado

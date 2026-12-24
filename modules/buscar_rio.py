@@ -130,7 +130,7 @@ def _registro_cuencas():
     return {"trabajos": trabajos.Trabajos(maximo=6), "avances": {}}
 
 
-def _lanzar_cuenca(clave, wkt, fin=None, incompleto=False):
+def _lanzar_cuenca(clave, wkt, fin=None, incompleto=False, otros=()):
     """Arranca (o recupera) el calculo de la cuenca de un rio. Devuelve (trabajo, avance)."""
     from shapely import wkt as _wkt
     from estudio import cuenca_rio
@@ -143,7 +143,8 @@ def _lanzar_cuenca(clave, wkt, fin=None, incompleto=False):
         for vieja in list(reg["avances"])[:-6]:         # las imágenes del avance pesan: solo se guardan los últimos
             reg["avances"].pop(vieja, None)
         t = reg["trabajos"].iniciar(
-            clave, lambda: cuenca_rio.cuenca_completa(_wkt.loads(wkt), avance, fin_wgs84=fin, trazo_incompleto=incompleto),
+            clave, lambda: cuenca_rio.cuenca_completa(_wkt.loads(wkt), avance, fin_wgs84=fin, trazo_incompleto=incompleto,
+                                                 otros_tramos=[_wkt.loads(w) for w in otros]),
             lambda e: str(e) if isinstance(e, ErrorTerreno) else "No se pudo calcular la cuenca ahora. Inténtalo de nuevo "
                                                                   "en un momento.")
     return t, reg["avances"].setdefault(clave, cuenca_rio.Avance())
@@ -225,6 +226,16 @@ def _marcar_extremos(r, elegido, clave, fin):
             st.rerun(scope="fragment")
 
 
+def _otros_tramos(elegido):
+    """Otros tramos con el mismo nombre que el río elegido (WKT), de la misma búsqueda: el IGAC a veces parte un río."""
+    try:
+        cands = _buscar_rios(elegido["nombre"], ("drenaje",), True)[0]
+        norm = elegido.get("norm") or buscador_rios.normalizar(elegido["nombre"])
+        return tuple(c["geom"].wkt for c in cands if c.get("norm") == norm and c["geom"].wkt != elegido["geom"].wkt)
+    except Exception:       # es solo un aviso extra: nunca debe impedir calcular la cuenca
+        return ()
+
+
 def _cuenca_del_rio_panel(elegido):
     """Bajo el mapa de un rio: boton para calcular su cuenca y, ya calculada, el area, a que zona hidrografica oficial
     pertenece y el boton para usarla como area. Devuelve (GeoDataFrame de la cuenca, desembocadura) si se pidio usarla,
@@ -245,7 +256,8 @@ def _cuenca_del_rio_panel(elegido):
     incompleto = bool(elegido.get("incompleta"))
     if incompleto:
         clave_trabajo += "_incompleta"                      # al repetir la busqueda y llegar completa, se calcula de nuevo
-    t, avance = _lanzar_cuenca(clave_trabajo, elegido["geom"].wkt, tuple(fin) if fin else None, incompleto)
+    t, avance = _lanzar_cuenca(clave_trabajo, elegido["geom"].wkt, tuple(fin) if fin else None, incompleto,
+                               _otros_tramos(elegido))
     if t.estado == "cargando":
         _avance_de_la_cuenca(t, avance, elegido, clave_trabajo)
         time.sleep(1)

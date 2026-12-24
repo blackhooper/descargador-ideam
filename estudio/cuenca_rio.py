@@ -498,7 +498,7 @@ def calcular(geom_wgs84, leer_dem=terreno.leer_copernicus, carpeta: Path | None 
 
 
 def cuenca_completa(geom_wgs84, avance: Avance | None = None, fin_wgs84: tuple | None = None,
-                    trazo_incompleto: bool = False, **kw) -> dict:
+                    trazo_incompleto: bool = False, otros_tramos=None, **kw) -> dict:
     """Cuenca propia del río y su zonificación oficial, como datos simples (cabe en una caché o en un trabajo). Si el
     servicio de zonificación falla, `zonas` queda en None y la cuenca se muestra igual."""
     avance = avance or Avance()
@@ -548,6 +548,9 @@ def cuenca_completa(geom_wgs84, avance: Avance | None = None, fin_wgs84: tuple |
             f"El cierre quedaba lejos del final del río dibujado. Con el cauce "
             f"dibujado hundido en el relieve hasta {quemado['receptor'] or 'su final'} el cierre llega a su desembocadura "
             f"y la cuenca da {quemado['area_km2']:.0f} km² (opción aparte, estimada)."))
+    partido = reglas_cuenca.revisar_rio_partido(geom_wgs84, otros_tramos)
+    if partido:
+        revisiones.append(partido)
     if trazo_incompleto:
         revisiones.append(reglas_cuenca.Revision(
             "Trazo del río", reglas_cuenca.AVISA,

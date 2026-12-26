@@ -110,6 +110,18 @@ class Reglas(unittest.TestCase):
         self.assertIn("Se sumó la cuenca de Río Totuí", rv.mensaje)
         self.assertIn("Sin sumar por falta de evidencia: Quebrada Y", rv.mensaje)
 
+    def test_cabecera_dentro_de_la_cuenca_no_se_suma(self):
+        self.assertIsNone(rc.cabecera_perdida(self.r, self.linea))
+
+    def test_cabecera_no_aplica_si_el_rio_no_es_una_linea(self):
+        self.assertIsNone(rc.cabecera_perdida(self.r, self.r.poligono_wgs84()))
+
+    def test_revision_de_la_cabecera_sumada(self):
+        a = rc.Afluente(rc.NOMBRE_CABECERA, 2.0, 1.0, 5.0, None, True, "x")
+        rv = rc.revision_afluentes([a])
+        self.assertEqual(rv.estado, rc.PASA)
+        self.assertIn("Se sumó la cabecera del río (5,0 km²)", rv.mensaje)
+
     def test_tramo_plano_se_explica_en_el_mensaje(self):
         import copy
         r = copy.copy(self.r)

@@ -511,12 +511,19 @@ def cuenca_completa(geom_wgs84, avance: Avance | None = None, fin_wgs84: tuple |
                     "que pasan junto al río…")
     lineas = lineas_igac(geom_wgs84, avisar=_avisar_igac(avance))
     afluentes = reglas_cuenca.afluentes_perdidos(r, geom_wgs84, lineas) if lineas is not None else None
+    cabecera = reglas_cuenca.cabecera_perdida(r, geom_wgs84)
+    if cabecera is not None:
+        afluentes = (afluentes or []) + [cabecera]
     _mostrar_afluentes(avance, lineas, afluentes)
     poligono, area = poligono_base, r.cuenca.area_km2
     for a in afluentes or []:
-        if a.clara:
+        if a.clara and a is not cabecera:
             poligono = poligono.union(gpd.GeoSeries([a.cuenca.poligono], crs=CRS_TRABAJO).to_crs(CRS_GEOGRAFICO).iloc[0])
             area += a.area_km2
+    sin_cabecera, area_sin_cabecera = poligono, area       # la opción A antes de sumar la cabecera (para medir)
+    if cabecera is not None and cabecera.clara:
+        poligono = poligono.union(gpd.GeoSeries([cabecera.cuenca.poligono], crs=CRS_TRABAJO).to_crs(CRS_GEOGRAFICO).iloc[0])
+        area += cabecera.area_km2
     plano = _tramo_plano(r, geom_wgs84)
     quemado = _cuenca_quemada(r, geom_wgs84, avance, fin_wgs84)
     opciones = _opciones(poligono_base, r.cuenca.area_km2, poligono, area, afluentes, plano, quemado)
@@ -560,6 +567,9 @@ def cuenca_completa(geom_wgs84, avance: Avance | None = None, fin_wgs84: tuple |
     return {"revisiones": [vars(x) for x in revisiones], "nivel": reglas_cuenca.nivel(revisiones),
             "poligono": poligono.wkt, "area_km2": area, "poligono_base": poligono_base.wkt,
             "area_base_km2": r.cuenca.area_km2, "opciones": opciones,
+            "cabecera": None if cabecera is None else {"clara": cabecera.clara, "area_km2": cabecera.area_km2,
+                                                       "motivo": cabecera.motivo, "sin_cabecera": sin_cabecera.wkt,
+                                                       "area_sin_cabecera_km2": area_sin_cabecera},
             "afluentes": None if afluentes is None else [
                 {"nombre": a.nombre, "longitud_km": a.longitud_km, "area_km2": a.area_km2, "clara": a.clara,
                  "motivo": a.motivo, "poligono": None if a.cuenca is None else gpd.GeoSeries(

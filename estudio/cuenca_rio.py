@@ -575,7 +575,7 @@ def cuenca_completa(geom_wgs84, avance: Avance | None = None, fin_wgs84: tuple |
                                                        "area_sin_cabecera_km2": area_sin_cabecera},
             "afluentes": None if afluentes is None else [
                 {"nombre": a.nombre, "longitud_km": a.longitud_km, "area_km2": a.area_km2, "clara": a.clara,
-                 "motivo": a.motivo, "poligono": None if a.cuenca is None else gpd.GeoSeries(
+                 "motivo": a.motivo, "desnivel_m": a.desnivel_m, "poligono": None if a.cuenca is None else gpd.GeoSeries(
                      [a.cuenca.poligono], crs=CRS_TRABAJO).to_crs(CRS_GEOGRAFICO).iloc[0].wkt} for a in afluentes], "elev_min": r.cuenca.elev_min,
             "elev_max": r.cuenca.elev_max, "desembocadura": r.desembocadura_wgs84, "cobertura": r.cobertura_cauce,
             "avisos": r.avisos, "zonas": zonas, "extremos": _extremos(r, geom_wgs84)}
@@ -773,6 +773,7 @@ def lineas_igac(geom_wgs84, margen_grados: float = 0.003, post=requests.post, re
         if len(feats) == len(ids_) and not cortada(datos):
             return feats
         if len(ids_) == 1:
+            descuadre.append(ids_[0])        # el servicio contestó bien pero sin ese cauce
             return None
         mitad = len(ids_) // 2
         a, b = lote(capa, ids_[:mitad]), lote(capa, ids_[mitad:])
@@ -792,14 +793,15 @@ def lineas_igac(geom_wgs84, margen_grados: float = 0.003, post=requests.post, re
         for k in range(0, len(ids), LOTE_IGAC):
             feats = lote(capa, ids[k:k + LOTE_IGAC])
             if feats is None:
-                fallos.append(f"capa {capa}: faltaron cauces en una respuesta")
+                fallos.append(f"capa {capa}: el servicio respondió sin algunos cauces pedidos" if descuadre
+                              else f"capa {capa}: el servicio no respondió a tiempo")
                 return None
             recibidos[0] += len(feats)
             salida += [((f.get("properties") or {}).get("nombre_geografico"), shape(f["geometry"]))
                        for f in feats if f.get("geometry")]
         return salida
 
-    fallos, esperados, recibidos = [], [0], [0]
+    fallos, esperados, recibidos, descuadre = [], [0], [0], []
 
     from concurrent.futures import ThreadPoolExecutor
     with ThreadPoolExecutor(max_workers=2) as pool:

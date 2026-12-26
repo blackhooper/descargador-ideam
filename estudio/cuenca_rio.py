@@ -509,7 +509,10 @@ def cuenca_completa(geom_wgs84, avance: Avance | None = None, fin_wgs84: tuple |
     from estudio import reglas_cuenca
     avance.registro("Pidiendo al servicio de mapas del IDEAM (dhime.ideam.gov.co, Hidrografía 1:100.000 del IGAC) los cauces "
                     "que pasan junto al río…")
-    lineas = lineas_igac(geom_wgs84, avisar=_avisar_igac(avance))
+    informe_igac = {}
+    lineas = lineas_igac(geom_wgs84, avisar=_avisar_igac(avance), informe=informe_igac)
+    if lineas is None and informe_igac.get("motivo"):
+        avance.registro("Los cauces del IGAC llegaron incompletos (" + informe_igac["motivo"] + "): no se usan.")
     afluentes = reglas_cuenca.afluentes_perdidos(r, geom_wgs84, lineas) if lineas is not None else None
     cabecera = reglas_cuenca.cabecera_perdida(r, geom_wgs84)
     if cabecera is not None:
@@ -541,7 +544,7 @@ def cuenca_completa(geom_wgs84, avance: Avance | None = None, fin_wgs84: tuple |
         zonas = None
         avance.registro("El servicio de zonificación no respondió: se muestra la cuenca sin ella.")
     revisiones = reglas_cuenca.revisar(r, geom_wgs84, [UnidadOficial(**z) for z in zonas] if zonas else None)
-    revisiones.append(reglas_cuenca.revision_afluentes(afluentes))
+    revisiones.append(reglas_cuenca.revision_afluentes(afluentes, informe_igac.get("motivo")))
     if plano:
         revisiones.append(reglas_cuenca.Revision(
             "Tramo plano", reglas_cuenca.AVISA, f"El río dibujado sigue {_coma(plano['tramo_km'])} km más allá del cierre por "
@@ -720,14 +723,20 @@ def _opciones(poligono_base, area_base, poligono, area, afluentes, plano=None, q
 
 
 def lineas_igac(geom_wgs84, margen_grados: float = 0.003, post=requests.post, reintentos: int = 4, avisar=None,
-                plazo_total_s: float = PLAZO_TOTAL_IGAC_S):
+                plazo_total_s: float = PLAZO_TOTAL_IGAC_S, informe: dict | None = None):
     """Cauces del IGAC (hidrografía 1:100.000) que pasan junto al río (a ~300 m), como [(nombre, línea WGS84)]: los
     afluentes que le desembocan y el propio río. Solo se pide ese corredor, no toda la cuenca. None si el servicio no
     responde (a veces reinicia la conexión: se reintenta con espera) o si pasa `plazo_total_s`.
 
     Primero se piden solo los identificadores de los cauces que tocan el corredor y luego sus geometrías por
     identificador, de a `LOTE_IGAC`. Paginar el filtro espacial no sirve con un corredor largo: el servicio devolvía ~12
-    cauces por consulta, sin llegar a un final, y un río de 295 km tardó más de 40 minutos."""
+    cauces por consulta, sin llegar a un final, y un río de 295 km tardó más de 40 minutos.
+
+    Comprobación de que llegó completo (el servicio puede responder bien pero recortado, sin error): el servicio avisa con
+    `exceededTransferLimit` cuando corta la respuesta, y de cada lote deben volver tantos cauces como identificadores se
+    pidieron. Si no cuadra, se repite el lote por mitades y, si aun así faltan, el resultado es None (como si no hubiera
+    respondido), nunca una lista recortada que parezca completa. `informe`, si se pasa, queda con `esperados`,
+    `recibidos` y `motivo` (None si todo cuadró) para mostrarlo."""
     import time
     from shapely.geometry import shape
     inicio = time.time()
@@ -751,28 +760,54 @@ def lineas_igac(geom_wgs84, margen_grados: float = 0.003, post=requests.post, re
                 time.sleep(2 * (intento + 1))
         return None
 
+    def cortada(datos):
+        return bool(datos.get("exceededTransferLimit") or (datos.get("properties") or {}).get("exceededTransferLimit"))
+
+    def lote(capa, ids_):
+        """Cauces de esos identificadores, o None si no llegaron todos (se parte el lote una vez antes de rendirse)."""
+        datos = pedir(capa, {"objectIds": ",".join(map(str, ids_)), "outFields": "nombre_geografico",
+                             "returnGeometry": "true", "outSR": 4326, "f": "geojson", "maxAllowableOffset": 0.0003})
+        if datos is None:
+            return None
+        feats = datos.get("features") or []
+        if len(feats) == len(ids_) and not cortada(datos):
+            return feats
+        if len(ids_) == 1:
+            return None
+        mitad = len(ids_) // 2
+        a, b = lote(capa, ids_[:mitad]), lote(capa, ids_[mitad:])
+        return None if a is None or b is None else a + b
+
     def una_capa(capa):
         ids = pedir(capa, {"where": "1=1", "geometry": corredor, "geometryType": "esriGeometryPolygon", "inSR": 4326,
                            "spatialRel": "esriSpatialRelIntersects", "returnIdsOnly": "true", "f": "json"})
         if ids is None:
             return None
-        ids = sorted(ids.get("objectIds") or [])
+        if cortada(ids):
+            fallos.append(f"capa {capa}: el servicio avisó que cortó la lista de cauces")
+            return None
+        ids = sorted(set(ids.get("objectIds") or []))
+        esperados[0] += len(ids)
         salida = []
         for k in range(0, len(ids), LOTE_IGAC):
-            datos = pedir(capa, {"objectIds": ",".join(map(str, ids[k:k + LOTE_IGAC])),
-                                 "outFields": "nombre_geografico", "returnGeometry": "true", "outSR": 4326,
-                                 "f": "geojson", "maxAllowableOffset": 0.0003})
-            if datos is None:
+            feats = lote(capa, ids[k:k + LOTE_IGAC])
+            if feats is None:
+                fallos.append(f"capa {capa}: faltaron cauces en una respuesta")
                 return None
+            recibidos[0] += len(feats)
             salida += [((f.get("properties") or {}).get("nombre_geografico"), shape(f["geometry"]))
-                       for f in datos.get("features") or [] if f.get("geometry")]
+                       for f in feats if f.get("geometry")]
         return salida
+
+    fallos, esperados, recibidos = [], [0], [0]
 
     from concurrent.futures import ThreadPoolExecutor
     with ThreadPoolExecutor(max_workers=2) as pool:
         capas = list(pool.map(una_capa, (0, 1)))
     if avisar:
         avisar("listas" if all(c is not None for c in capas) else "fallo", n=sum(len(c) for c in capas if c))
+    if informe is not None:
+        informe.update(esperados=esperados[0], recibidos=recibidos[0], motivo="; ".join(fallos) or None)
     return None if any(c is None for c in capas) else capas[0] + capas[1]
 
 

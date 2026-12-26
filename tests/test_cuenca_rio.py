@@ -175,6 +175,48 @@ class Calculo(unittest.TestCase):
         self.assertEqual(len(por_lotes), 3)                 # 450 cauces en lotes de 200
         self.assertTrue(all("resultOffset" not in c for c in consultas))
 
+    def _servicio(self, recorta=None, corta_ids=False):
+        class Resp:
+            def __init__(self, datos):
+                self.datos = datos
+
+            def raise_for_status(self):
+                pass
+
+            def json(self):
+                return self.datos
+
+        def servicio(url, data=None, timeout=None):
+            if data.get("returnIdsOnly"):
+                d = {"objectIds": list(range(1, 11)) if url.endswith("/0/query") else []}
+                if corta_ids:
+                    d["exceededTransferLimit"] = True
+                return Resp(d)
+            ids = [int(i) for i in data["objectIds"].split(",")]
+            if recorta:
+                ids = [i for i in ids if i != 7]    # el servicio responde bien, pero nunca devuelve el cauce 7
+            return Resp({"features": [{"properties": {"nombre_geografico": f"Q{i}"}, "geometry": {
+                "type": "LineString", "coordinates": [[-74, 4], [-73.99, 4.01]]}} for i in ids]})
+        return servicio
+
+    def test_lineas_igac_no_da_por_completa_una_respuesta_recortada(self):
+        from shapely.geometry import box
+        informe = {}
+        self.assertIsNone(cuenca_rio.lineas_igac(box(-74, 4, -73.9, 4.1), post=self._servicio(recorta=True), informe=informe))
+        self.assertIn("faltaron", informe["motivo"])
+
+    def test_lineas_igac_no_da_por_completa_una_lista_cortada_por_el_servicio(self):
+        from shapely.geometry import box
+        informe = {}
+        self.assertIsNone(cuenca_rio.lineas_igac(box(-74, 4, -73.9, 4.1), post=self._servicio(corta_ids=True), informe=informe))
+        self.assertIn("cortó", informe["motivo"])
+
+    def test_lineas_igac_completa_deja_el_informe_sin_motivo(self):
+        from shapely.geometry import box
+        informe = {}
+        self.assertEqual(len(cuenca_rio.lineas_igac(box(-74, 4, -73.9, 4.1), post=self._servicio(), informe=informe)), 10)
+        self.assertEqual((informe["esperados"], informe["recibidos"], informe["motivo"]), (10, 10, None))
+
     def test_lineas_igac_se_rinde_al_pasar_el_plazo_total(self):
         from shapely.geometry import box
         self.assertIsNone(cuenca_rio.lineas_igac(box(-74, 4, -73.9, 4.1), post=lambda *a, **k: 1 / 0, plazo_total_s=-1))

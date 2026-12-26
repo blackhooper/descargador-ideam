@@ -391,6 +391,83 @@ def afluentes_perdidos(r: cuenca_rio.CuencaDeRio, geom_wgs84, lineas: list[tuple
     return out
 
 
+# Cabecera del río fuera de la cuenca (regla 8b)
+NOMBRE_CABECERA = "Cabecera del río"
+CABECERA_MIN_M = 1000.0            # el trozo del río dibujado que queda fuera debe medir al menos esto
+CABECERA_FRACCION_TRAMO = 0.5      # del trozo, lo que debe caer en el bloque (el agua drena a lo largo del cauce dibujado)
+CABECERA_TOL_M = 150.0             # el trozo empieza donde el río sale del contorno de la cuenca + esta tolerancia
+
+
+def cabecera_perdida(r: cuenca_rio.CuencaDeRio, geom_wgs84) -> Afluente | None:
+    """Regla 8b. El extremo alto del río dibujado por el IGAC queda fuera de la cuenca cuando el relieve (D8) manda el
+    agua de la cabecera a otro cauce. Se toma el trozo de río que sale de la cuenca por arriba (de al menos
+    `CABECERA_MIN_M`, con el otro extremo tocando la cuenca), la celda de mayor acumulación sobre él y su cuenca por
+    relieve. Se suma solo si ese bloque contiene al menos `CABECERA_FRACCION_TRAMO` de las celdas del trozo (el agua sí
+    drena a lo largo del cauce dibujado, no es cercanía) y cumple los límites de la regla 8. `None` si no aplica; un
+    Afluente no `clara` (solo aviso) si aplica pero no hay evidencia suficiente. No quema el cauce en el relieve."""
+    import geopandas as gpd
+    from shapely.geometry import Point
+    cuenca = r.cuenca
+    rio = gpd.GeoSeries([geom_wgs84], crs=terreno.CRS_GEOGRAFICO).to_crs(terreno.CRS_TRABAJO).iloc[0]
+    fuera = rio.difference(cuenca.poligono.buffer(CABECERA_TOL_M))
+    if fuera.is_empty:
+        return None
+    trozos = [fuera] if fuera.geom_type == "LineString" else [g for g in getattr(fuera, "geoms", []) if g.geom_type == "LineString"]
+    partes = [g for g in getattr(rio, "geoms", [rio]) if g.geom_type == "LineString"]
+    if not partes:
+        return None                                    # el «río» no es una línea (laguna, ciénaga): no aplica
+    extremos_rio = [Point(l.coords[i]) for l in partes for i in (0, -1)]
+    dentro_ancha = cuenca.poligono.buffer(TOL_BOCA_M + CABECERA_TOL_M)
+    cand = []
+    for t in trozos:
+        if t.length < CABECERA_MIN_M:
+            continue
+        puntas = [Point(t.coords[0]), Point(t.coords[-1])]
+        libre = [e for e in puntas if not dentro_ancha.contains(e)]
+        tocan = [e for e in puntas if dentro_ancha.contains(e)]
+        if len(libre) != 1 or len(tocan) != 1:
+            continue
+        if not any(libre[0].distance(e) <= 1.0 for e in extremos_rio):      # el extremo libre es un extremo del río
+            continue
+        cand.append(t)
+    if not cand:
+        return None
+    t = max(cand, key=lambda g: g.length)
+    acc = np.asarray(r.flujo.acc, dtype="float64")
+    mascara = rasterio.features.rasterize([(t, 1)], out_shape=r.flujo.forma, transform=r.flujo.transform, fill=0,
+                                          all_touched=True, dtype="uint8").astype(bool)
+    mascara &= ~cuenca.mascara
+    mascara &= acc < 0.5 * acc[cuenca.punto.fila, cuenca.punto.columna]
+    nombre = NOMBRE_CABECERA
+    if not mascara.any():
+        return Afluente(nombre, t.length / 1000, 1.0, 0.0, None, False, "no se pudo ubicar su cauce en el relieve")
+    i = np.argmax(np.where(mascara, acc, -1))
+    fila, col = divmod(int(i), r.flujo.forma[1])
+    x, y = rasterio.transform.xy(r.flujo.transform, fila, col)
+    punto = terreno.PuntoCierre(x, y, x, y, 0.0, float(acc[fila, col] * r.flujo.area_celda_km2), fila=fila, columna=col)
+    try:
+        bloque = terreno.delinear(r.flujo, punto)
+    except terreno.ErrorTerreno:
+        return Afluente(nombre, t.length / 1000, 1.0, 0.0, None, False, "su cuenca salió vacía")
+    motivos = []
+    en_bloque = float((mascara & bloque.mascara).sum()) / max(1, int(mascara.sum()))
+    if en_bloque < CABECERA_FRACCION_TRAMO:
+        motivos.append(f"solo {en_bloque:.0%} del trozo de río drena a ese bloque por el relieve".replace(".", ","))
+    if bloque.cortada:
+        motivos.append("toca el borde del modelo")
+    if float((bloque.mascara & cuenca.mascara).sum()) / max(1, bloque.celdas) > 0.05:
+        motivos.append("se cruza con la cuenca del río")
+    distancia = bloque.poligono.distance(cuenca.poligono)
+    if distancia > DISTANCIA_MAX_BLOQUE_M:
+        motivos.append(f"queda a {distancia / 1000:.1f} km de la cuenca".replace(".", ","))
+    if bloque.area_km2 > AREA_MAX_RELATIVA * cuenca.area_km2:
+        motivos.append("es demasiado grande para ser una cabecera")
+    clara = not motivos
+    motivo = ("el IGAC dibuja el río naciendo fuera de la cuenca y el relieve drena el trozo de cabecera a ese bloque"
+              if clara else "; ".join(motivos))
+    return Afluente(nombre, t.length / 1000, 1.0, bloque.area_km2, bloque, clara, motivo)
+
+
 def revision_afluentes(afluentes: list[Afluente] | None) -> Revision:
     """Resumen de la regla 8 para la lista de revisiones. `None` si no se pudo consultar los cauces del IGAC."""
     nombre = "Afluentes del IGAC"
@@ -399,13 +476,19 @@ def revision_afluentes(afluentes: list[Afluente] | None) -> Revision:
                         "si algún afluente quedó fuera.")
     if not afluentes:
         return Revision(nombre, PASA, "Ningún afluente del IGAC desemboca en el río y queda fuera de la cuenca.")
-    sumados = [a for a in afluentes if a.clara]
+    cabecera = [a for a in afluentes if a.nombre == NOMBRE_CABECERA]
+    sumados = [a for a in afluentes if a.clara and a.nombre != NOMBRE_CABECERA]
     dudosos = [a for a in afluentes if not a.clara]
     partes = []
     if sumados:
         partes.append("Se sumó la cuenca de " + ", ".join(f"{a.nombre} ({a.area_km2:.1f} km²)".replace(".", ",")
                                                           for a in sumados) + ": el IGAC los dibuja desembocando en el río "
                       "pero el relieve mandaba su agua a otro lado.")
+    if any(a.clara for a in cabecera):
+        a = next(a for a in cabecera if a.clara)
+        area = f"{a.area_km2:.1f}".replace(".", ",")
+        partes.append(f"Se sumó la cabecera del río ({area} km²): el IGAC lo dibuja naciendo fuera de la cuenca y el relieve "
+                      "drena ese trozo de cauce a ese terreno.")
     if dudosos:
         partes.append("Sin sumar por falta de evidencia: " + "; ".join(f"{a.nombre} ({a.motivo})" for a in dudosos) + ".")
     return Revision(nombre, AVISA if dudosos else PASA, " ".join(partes))

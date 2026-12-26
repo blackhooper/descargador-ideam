@@ -203,7 +203,7 @@ class Calculo(unittest.TestCase):
         from shapely.geometry import box
         informe = {}
         self.assertIsNone(cuenca_rio.lineas_igac(box(-74, 4, -73.9, 4.1), post=self._servicio(recorta=True), informe=informe))
-        self.assertIn("faltaron", informe["motivo"])
+        self.assertIn("sin algunos cauces", informe["motivo"])
 
     def test_lineas_igac_no_da_por_completa_una_lista_cortada_por_el_servicio(self):
         from shapely.geometry import box

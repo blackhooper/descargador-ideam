@@ -95,6 +95,39 @@ class Reglas(unittest.TestCase):
         finally:
             rc.DIST_DESEMBOCADURA_M = antes
 
+    def test_desnivel_de_extremos_dice_si_el_cauce_nace_junto_al_rio(self):
+        from unittest import mock
+        import geopandas as gpd
+        rio = gpd.GeoSeries([self.linea], crs=terreno.CRS_GEOGRAFICO).to_crs(terreno.CRS_TRABAJO).iloc[0]
+        x, y = rio.coords[len(rio.coords) // 2]
+        cauce = LineString([(x, y + 100), (x, y + 5000)])               # un extremo junto al río, el otro lejos
+        with mock.patch.object(rc, "_elevacion", side_effect=[3000.0, 2900.0]):
+            self.assertEqual(rc.desnivel_extremos(self.r, cauce, rio), 100.0)     # nace junto al río: positivo
+        with mock.patch.object(rc, "_elevacion", side_effect=[2000.0, 2900.0]):
+            self.assertEqual(rc.desnivel_extremos(self.r, cauce, rio), -900.0)    # desemboca en el río: negativo
+        with mock.patch.object(rc, "_elevacion", return_value=None):
+            self.assertIsNone(rc.desnivel_extremos(self.r, cauce, rio))
+        cruza = LineString([(x, y + 100), (x + 200, y - 100)])           # los dos extremos tocan el río: no se sabe
+        self.assertIsNone(rc.desnivel_extremos(self.r, cruza, rio))
+
+    def test_un_cauce_que_nace_junto_al_rio_se_descarta_sin_bajar_la_confianza(self):
+        nace = rc.Afluente("Río Dulce", 30.0, 1.0, 138.9, None, False, "x", 2841.0)
+        rv = rc.revision_afluentes([nace])
+        self.assertEqual(rv.estado, rc.PASA)
+        self.assertIn("nace junto al río", rv.mensaje)
+        dudoso = rc.Afluente("Quebrada Y", 4.0, .8, 3.0, None, False, "queda a 2,0 km de la cuenca", -50.0)
+        self.assertEqual(rc.revision_afluentes([nace, dudoso]).estado, rc.AVISA)
+        self.assertFalse(rc.Afluente("Río Totuí", 20.0, .7, 55.0, None, True, "x", -718.0).nace_junto_al_rio)
+        self.assertFalse(rc.Afluente("Llanura", 9.0, .7, 5.0, None, True, "x", 4.0).nace_junto_al_rio)   # dentro de ±10 m: se deja
+
+    def test_la_elevacion_se_lee_del_relieve_y_fuera_de_el_no_hay_dato(self):
+        from shapely.geometry import Point
+        import geopandas as gpd
+        rio = gpd.GeoSeries([self.linea], crs=terreno.CRS_GEOGRAFICO).to_crs(terreno.CRS_TRABAJO).iloc[0]
+        x, y = rio.coords[len(rio.coords) // 2]
+        self.assertIsInstance(rc._elevacion(self.r, Point(x, y)), float)
+        self.assertIsNone(rc._elevacion(self.r, Point(x + 1e6, y)))
+
     def test_afluente_dentro_de_la_cuenca_no_es_perdido_y_la_revision_lo_dice(self):
         # el afluente del valle sintético (fila 35, desde el oeste) cae dentro de la cuenca: no se marca
         afl = LineString([a_lonlat(X0 + (c + .5) * 30, Y0 - 35.5 * 30) for c in range(0, 30)])

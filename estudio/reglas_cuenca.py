@@ -301,6 +301,8 @@ TOL_BOCA_M = 300.0                # el extremo del afluente debe tocar el río y
 MAX_AFLUENTES = 3
 DISTANCIA_MAX_BLOQUE_M = 1000.0   # el bloque del afluente debe tocar (o casi) la cuenca calculada
 AREA_MAX_RELATIVA = 0.5           # el bloque no puede ser más de la mitad de la cuenca: sería otro río
+DESNIVEL_NACE_M = 10.0            # si el extremo del cauce junto al río está así de más alto que su otro extremo, nace ahí
+DESCARTAR_NACE_JUNTO_AL_RIO = True  # False solo para medir (se registra el desnivel pero no se descarta)
 
 
 @dataclass
@@ -312,6 +314,39 @@ class Afluente:
     cuenca: terreno.Cuenca | None
     clara: bool                       # evidencia suficiente para sumarla
     motivo: str                       # por qué se suma, o por qué solo se avisa
+    desnivel_m: float | None = None   # elevación del extremo junto al río − la del extremo libre (>0: nace junto al río)
+
+    @property
+    def nace_junto_al_rio(self) -> bool:
+        """El cauce del IGAC no desemboca en el río: su extremo junto al río es su nacimiento (no es duda: es descarte)."""
+        return DESCARTAR_NACE_JUNTO_AL_RIO and self.desnivel_m is not None and self.desnivel_m > DESNIVEL_NACE_M
+
+
+def _elevacion(r: cuenca_rio.CuencaDeRio, punto) -> float | None:
+    """Elevación del modelo original en el punto (EPSG de trabajo): media de las 3×3 celdas que lo rodean, sin vacíos."""
+    dem = np.asarray(r.flujo.dem, dtype="float64")
+    fila, col = rasterio.transform.rowcol(r.flujo.transform, punto.x, punto.y)
+    ventana = dem[max(fila - 1, 0):fila + 2, max(col - 1, 0):col + 2]
+    ventana = ventana[np.isfinite(ventana)]
+    return float(ventana.mean()) if ventana.size and 0 <= fila < dem.shape[0] and 0 <= col < dem.shape[1] else None
+
+
+def desnivel_extremos(r: cuenca_rio.CuencaDeRio, gp, rio) -> float | None:
+    """Elevación del extremo del cauce `gp` que toca el río (`rio`) menos la de su extremo libre, en metros. Positivo: el
+    cauce nace junto al río (como dos ríos que nacen juntos en la divisoria), no desemboca en él. None si no se puede
+    decir (cauce partido en varias líneas, los dos extremos tocan el río, o sin elevación)."""
+    from shapely.geometry import Point
+    from shapely.ops import linemerge
+    linea = linemerge(gp) if gp.geom_type == "MultiLineString" else gp
+    if linea.geom_type != "LineString":
+        return None
+    a, b = Point(linea.coords[0]), Point(linea.coords[-1])
+    toca = [e for e in (a, b) if e.distance(rio) <= TOL_BOCA_M]
+    if len(toca) != 1:
+        return None
+    libre = b if toca[0] is a else a
+    za, zb = _elevacion(r, toca[0]), _elevacion(r, libre)
+    return None if za is None or zb is None else za - zb
 
 
 def afluentes_perdidos(r: cuenca_rio.CuencaDeRio, geom_wgs84, lineas: list[tuple[str, object]]) -> list[Afluente]:
@@ -384,10 +419,14 @@ def afluentes_perdidos(r: cuenca_rio.CuencaDeRio, geom_wgs84, lineas: list[tuple
         previos = [o.cuenca for o in out if o.cuenca is not None]
         if any((bloque.mascara & p.mascara).sum() > 0.5 * bloque.celdas for p in previos):
             continue                                             # el mismo bloque ya sumado por otro cauce
+        desnivel = desnivel_extremos(r, gp, rio)
+        if DESCARTAR_NACE_JUNTO_AL_RIO and desnivel is not None and desnivel > DESNIVEL_NACE_M:
+            motivos.append(f"su extremo junto al río es el más alto del cauce ({desnivel:.0f} m sobre el otro): nace ahí, "
+                           "no desemboca")
         clara = not motivos
         motivo = ("el IGAC lo dibuja desembocando en el río, el relieve manda su agua a otro lado y su cuenca toca la "
                   "cuenca del río" if clara else "; ".join(motivos))
-        out.append(Afluente(nombre, largo / 1000, fuera, bloque.area_km2, bloque, clara, motivo))
+        out.append(Afluente(nombre, largo / 1000, fuera, bloque.area_km2, bloque, clara, motivo, desnivel))
     return out
 
 
@@ -481,8 +520,12 @@ def revision_afluentes(afluentes: list[Afluente] | None, incompleto: str | None 
         return Revision(nombre, PASA, "Ningún afluente del IGAC desemboca en el río y queda fuera de la cuenca.")
     cabecera = [a for a in afluentes if a.nombre == NOMBRE_CABECERA]
     sumados = [a for a in afluentes if a.clara and a.nombre != NOMBRE_CABECERA]
-    dudosos = [a for a in afluentes if not a.clara]
+    nacen = [a for a in afluentes if not a.clara and a.nace_junto_al_rio]
+    dudosos = [a for a in afluentes if not a.clara and not a.nace_junto_al_rio]
     partes = []
+    if nacen:
+        partes.append("No se sumó " + ", ".join(a.nombre for a in nacen) + ": el cauce del IGAC nace junto al río (su otro "
+                      "extremo está más bajo), no desemboca en él.")
     if sumados:
         partes.append("Se sumó la cuenca de " + ", ".join(f"{a.nombre} ({a.area_km2:.1f} km²)".replace(".", ",")
                                                           for a in sumados) + ": el IGAC los dibuja desembocando en el río "

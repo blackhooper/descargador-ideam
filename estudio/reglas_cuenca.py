@@ -468,9 +468,12 @@ def cabecera_perdida(r: cuenca_rio.CuencaDeRio, geom_wgs84) -> Afluente | None:
     return Afluente(nombre, t.length / 1000, 1.0, bloque.area_km2, bloque, clara, motivo)
 
 
-def revision_afluentes(afluentes: list[Afluente] | None) -> Revision:
+def revision_afluentes(afluentes: list[Afluente] | None, incompleto: str | None = None) -> Revision:
     """Resumen de la regla 8 para la lista de revisiones. `None` si no se pudo consultar los cauces del IGAC."""
     nombre = "Afluentes del IGAC"
+    if afluentes is None and incompleto:
+        return Revision(nombre, AVISA, "Los cauces del IGAC alrededor de la cuenca llegaron incompletos (" + incompleto +
+                        "): no se usaron y no se revisó si algún afluente quedó fuera. Vuelva a calcular.")
     if afluentes is None:
         return Revision(nombre, AVISA, "No se pudieron consultar los cauces del IGAC alrededor de la cuenca: no se revisó "
                         "si algún afluente quedó fuera.")
